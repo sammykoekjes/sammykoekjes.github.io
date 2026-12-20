@@ -1,0 +1,12 @@
+PAWED - upload folder
+
+Upload EVERYTHING in this folder (including the hidden ".nojekyll" file) to a GitHub repository
+named exactly:   yourusername.github.io
+Then turn on GitHub Pages (Settings > Pages > Deploy from branch > main).
+
+Your game:            https://yourusername.github.io/
+Your privacy policy:  https://yourusername.github.io/privacy.html   (put your email in it first)
+
+Later you will add one more file here:  .well-known/assetlinks.json   (Bubblewrap makes it for you)
+
+Do NOT upload OWNER-KEY-keep-secret.txt.
