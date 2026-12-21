@@ -45,7 +45,7 @@ button:disabled{opacity:.4;cursor:default}
   <div class="row"><input id="name" maxlength="12" placeholder="Cat name" aria-label="Cat name"><select id="fur" aria-label="Fur colour"><option value="#e08a3c">Orange tabby</option><option value="#2b2b30">Black</option><option value="#e8e4dc">White</option><option value="#8d8f96">Grey</option><option value="#7b5a3c">Brown</option><option value="#9b6bd6">Purple</option></select></div>
   <div class="row"><button id="solo">Play solo</button><button id="host">Host game</button></div>
   <div class="row"><input id="code" maxlength="5" placeholder="Room code" aria-label="Room code" style="text-transform:uppercase"><button id="join">Join</button></div>
-  <div class="row"><input id="owner" type="password" autocomplete="off" placeholder="Owner key (only if you have one)" aria-label="Owner key"></div>
+  <div class="row"><input id="owner" type="password" autocomplete="off" placeholder="Owner password (only if you have one)" aria-label="Owner key"></div>
   <div id="status"></div>
   <div class="row"><button class="big" id="vr">Enter VR</button><button id="desk" disabled>Desktop preview</button></div>
   <div class="tips"><b>VR:</b> push your paws against the floor and walls to move, fling to jump, climb crates. Or just walk with the left stick, A to jump. Right trigger: flashlight. Left trigger: meow (it makes noise). Right stick: snap turn.<br><b>Goal:</b> hold a paw on 5 fuse boxes (or stand close and squeeze grip; desktop: hold E). The green arrow over your paw points to the nearest one, then escape through the green exit.<br><b>Monsters:</b> the Tall One slows down in your flashlight. The Crawler is blind but hears hard paw slaps. The Hollow drifts toward you and runs from light.<br><b>In VR</b> you can also pick solo, host or join on the floating panel by pressing it with a paw.<br><b>Level 2, the hills:</b> a huge, empty dreamscape. Find the 4 switches spread far apart (two lonely houses, a door standing alone, the top of the stairs to nowhere), then climb the water tower. The Shadow creeps slowly while you watch it and races in when you look away. The Neighbor only watches.<br><b>Level 3, the water tower:</b> climb the spiral inside the tower while black water rises below you. Loud slaps make it rise faster. Open 3 valves, then get out through the hatch at the top. Watch out for the hands in the walls.<br><b>Level 4, the hallway:</b> you wake up in a hallway that never ends, with ringing in your ears. Run. The Neighbor is right behind you. Reach the gate.<br><b>Desktop:</b> click or drag to look (arrow keys turn too), WASD, Space jump, Shift sneak, E fuse, F light, Q meow.</div>
@@ -73,6 +73,9 @@ const $ = id => document.getElementById(id);
 // ======================= OWNER (only the person holding the private owner key) =======================
 const OWNER_PUB = { kty: 'EC', crv: 'P-256', x: 'q2r0PBi2L_oZWMBFE3qP6VdV3NAmDF_GvDSQfrnazVo', y: 'U41wEw0n4h3A3NGi5Upw17s86KxLJjf2sQi8tQJ19EU' };
 let ownerPriv = null, ownerPubKey = null;
+// the owner password unlocks the secret owner key (stored here only in encrypted form)
+const OWNER_LOCK = {"s":"ATgOwcdfd/WI8nZ4J0GnJw==","v":"rlnXlciTZvmEugko","i":600000,"c":"0BMgaZyJWf/bY7HYWgcvy0/CxXtuaoctkcOqekU+NB8+1PKMxktbVbrl/aBCXPCM9AhxIgrMI8xWK9c="};
+async function unlockOwner(pw) { try { const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']); const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: unb64(OWNER_LOCK.s), iterations: OWNER_LOCK.i, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(OWNER_LOCK.v) }, k, unb64(OWNER_LOCK.c))); } catch (e) { return null; } }
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
 async function pubKey() { return ownerPubKey ||= await crypto.subtle.importKey('jwk', OWNER_PUB, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']); }
@@ -80,7 +83,7 @@ async function ownerSign(text) { return ownerPriv ? b64(await crypto.subtle.sign
 async function ownerVerify(text, sig) { try { return !!sig && await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, await pubKey(), unb64(sig), new TextEncoder().encode(text)); } catch (e) { return false; } }
 async function tryOwnerKey(str) {
   try {
-    const d = String(str).trim().replace(/^PAW-/, ''); if (d.length < 40) return false;
+    let d = String(str).trim().replace(/^PAW-/, ''); if (d.length < 40) { d = await unlockOwner(String(str).trim()); if (!d) return false; }
     const key = await crypto.subtle.importKey('jwk', { ...OWNER_PUB, d }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
     const test = 'owner-check-' + Math.random(), sig = b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(test)));
     if (!(await ownerVerify(test, sig))) return false;
@@ -250,7 +253,70 @@ function makeFuse(G, pos, rotY, labelText, onColor = 0x33ff55) {
 function buildLevel(seed, idx = 0) {
   if (level) { level.dispose?.(); scene.remove(level.group); level.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); level = null; }
   colliders = []; terrainFn = null; extraSdf = null;
-  return idx === 3 ? buildHallway(seed) : idx === 2 ? buildShaft(seed) : idx === 1 ? buildMeadow(seed) : buildFacility(seed);
+  return idx === -1 ? buildLobby(seed) : idx === 3 ? buildHallway(seed) : idx === 2 ? buildShaft(seed) : idx === 1 ? buildMeadow(seed) : buildFacility(seed);
+}
+function buildLobby(seed) {
+  const G = new THREE.Group(); scene.add(G);
+  const R = 9;
+  const L = { seed, kind: 'lobby', title: 'THE LOBBY', group: G, fuses: [], lamps: [], gate: null, lives: TEAM_LIVES, phase: 'play', gateOpen: false, objName: 'LOBBY', goalText: 'PICK A GAME', openText: '', openMsg: '', spawn: new V3(0, 0, 2.5), exitPos: new V3(), escaped: () => false, setExitGreen() {}, wristText: () => 'THE LOBBY' };
+  // round plaza: flat floor + a circular wall that keeps you in
+  extraSdf = (p, n) => { let d = p.y; n.set(0, 1, 0); const r = Math.hypot(p.x, p.z), w = R - r; if (w < d) { d = w; n.set(-p.x / (r || 1), 0, -p.z / (r || 1)); } return d; };
+  const lam = c => new THREE.MeshLambertMaterial({ color: c });
+  const RAINBOW = ['#ff5e7e', '#ff9f43', '#ffd93d', '#6bdb6b', '#4fc3ff', '#7c6cff', '#d86cff'];
+  // sky: soft pastel gradient
+  const skyTex = canvasTex(16, 512, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#7fb8ff'); gr.addColorStop(0.42, '#c9b8ff'); gr.addColorStop(0.5, '#ffc2e6'); gr.addColorStop(0.56, '#ffe0b0'); gr.addColorStop(1, '#ffd0ea'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false })); sky.renderOrder = -10; G.add(sky);
+  // rainbow checker floor
+  const floorTex = canvasTex(512, 512, (g, w, h) => { const n = 8, s = w / n; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = (i + j) % 2 ? '#fff4fb' : RAINBOW[(i + j * 3) % RAINBOW.length]; g.fillRect(i * s, j * s, s, s); } g.globalAlpha = 0.12; g.fillStyle = '#fff'; for (let k = 0; k < 40; k++) { g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 3 + Math.random() * 8, 0, 7); g.fill(); } }, [3, 3]);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(R + 0.2, 64), new THREE.MeshLambertMaterial({ map: floorTex })); floor.rotation.x = -Math.PI / 2; G.add(floor);
+  // low striped wall around the edge + a fluffy cloud ring outside it
+  const wallTex = canvasTex(1024, 64, (g, w, h) => { const s = w / 28; for (let i = 0; i < 28; i++) { g.fillStyle = RAINBOW[i % RAINBOW.length]; g.fillRect(i * s, 0, s, h); } g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(0, 0, w, h * 0.18); });
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.15, R + 0.15, 1.1, 64, 1, true), new THREE.MeshLambertMaterial({ map: wallTex, side: THREE.DoubleSide })); wall.position.y = 0.55; G.add(wall);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R + 0.15, 0.12, 8, 64), lam(0xffffff)); rim.rotation.x = Math.PI / 2; rim.position.y = 1.1; G.add(rim);
+  const cloudM = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffe6f4, emissiveIntensity: 0.4 });
+  for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2, r = R + 6 + Math.random() * 10, c = new THREE.Mesh(new THREE.SphereGeometry(2 + Math.random() * 2.5, 12, 8), cloudM); c.position.set(Math.cos(a) * r, -1 + Math.random() * 2, Math.sin(a) * r); c.scale.y = 0.55; G.add(c); }
+  // rainbow arch with the game's name
+  for (let i = 0; i < RAINBOW.length; i++) { const t = new THREE.Mesh(new THREE.TorusGeometry(5.6 - i * 0.32, 0.17, 8, 48, Math.PI), new THREE.MeshLambertMaterial({ color: RAINBOW[i], emissive: RAINBOW[i], emissiveIntensity: 0.25 })); t.position.set(0, 0, -R + 0.6); G.add(t); }
+  const sign = textPlane('PAWED', 3.6, 1.1, '#2a1240', '150px Creepster, Impact, sans-serif'); sign.position.set(0, 4.3, -R + 0.8); G.add(sign);
+  const sub = textPlane('the lobby', 2.4, 0.4, '#ffffff', 'bold 80px sans-serif'); sub.position.set(0, 3.55, -R + 0.8); G.add(sub);
+  // floating toys that bob and spin
+  const geos = [new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.SphereGeometry(0.32, 16, 12), new THREE.TorusGeometry(0.3, 0.11, 10, 24), new THREE.OctahedronGeometry(0.38), new THREE.ConeGeometry(0.3, 0.6, 16), new THREE.TorusKnotGeometry(0.22, 0.08, 48, 8)];
+  const toys = [];
+  for (let i = 0; i < 22; i++) { const c = RAINBOW[i % RAINBOW.length], m = new THREE.Mesh(geos[i % geos.length], new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.3 })); const a = i * 2.4, r = 2.5 + (i * 37 % 60) / 10; m.position.set(Math.cos(a) * r, 2.6 + (i * 13 % 30) / 10, Math.sin(a) * r); m.userData = { y: m.position.y, ph: i * 0.7, sp: 0.3 + (i % 5) * 0.15 }; G.add(m); toys.push(m); }
+  // balloons
+  const lineM = new THREE.LineBasicMaterial({ color: 0xffffff });
+  [[5.5, 4.5], [6.5, 2.8], [-3.5, 6.8], [2.5, -6.8], [7.3, -1.2]].forEach(([x, z], i) => { const c = RAINBOW[(i * 2) % RAINBOW.length], b = new THREE.Mesh(new THREE.SphereGeometry(0.38, 16, 12), new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.25 })); b.scale.y = 1.2; b.position.set(x, 3.2 + i * 0.3, z); G.add(b); const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(x, 0.4, z), new V3(x, b.position.y - 0.45, z)]), lineM); G.add(ln); const knot = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.3), lam(0xffffff)); knot.position.set(x, 0.2, z); G.add(knot); addBox(new V3(x - 0.15, 0, z - 0.15), new V3(x + 0.15, 0.4, z + 0.15)); b.userData = { y: b.position.y, ph: i, sp: 0.8 }; toys.push(b); });
+  // candy blocks to climb (gorilla style)
+  [[5.2, -3.2, 0.5], [6.0, -4.3, 1.0], [6.6, -5.4, 1.6], [5.6, -6.3, 2.2], [3.0, 5.6, 0.7], [-1.6, 6.4, 1.3]].forEach(([x, z, h], i) => { const c = RAINBOW[(i * 3 + 1) % RAINBOW.length], m = new THREE.Mesh(new THREE.BoxGeometry(1.1, h, 1.1), new THREE.MeshLambertMaterial({ color: c })); m.position.set(x, h / 2, z); G.add(m); const top = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 1.16), lam(0xffffff)); top.position.set(x, h, z); G.add(top); addBox(new V3(x - 0.55, 0, z - 0.55), new V3(x + 0.55, h, z + 0.55)); });
+  // OWNER ROOM: golden booth on the left, only opens for the owner
+  const gold = new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0xb07800, emissiveIntensity: 0.55 });
+  const OX = -5.6, OD = 2.8, OW = 1.5, OH = 2.6; // front at x=OX, room goes to x=OX-OD
+  const wallM = new THREE.MeshLambertMaterial({ color: 0xfff1c2 });
+  for (const s of [-1, 1]) { const w = new THREE.Mesh(new THREE.BoxGeometry(OD, OH, 0.2), wallM); w.position.set(OX - OD / 2, OH / 2, s * OW); G.add(w); addBox(new V3(OX - OD, 0, s * OW - 0.1), new V3(OX, OH, s * OW + 0.1), { wall: true }); const p = new THREE.Mesh(new THREE.BoxGeometry(0.3, OH + 0.3, 0.3), gold); p.position.set(OX, (OH + 0.3) / 2, s * OW); G.add(p); }
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.2, OH, OW * 2 + 0.2), wallM); back.position.set(OX - OD, OH / 2, 0); G.add(back); addBox(new V3(OX - OD - 0.1, 0, -OW), new V3(OX - OD + 0.1, OH, OW), { wall: true });
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(OD + 0.4, 0.25, OW * 2 + 0.5), gold); roof.position.set(OX - OD / 2, OH + 0.12, 0); G.add(roof); addBox(new V3(OX - OD - 0.2, OH, -OW - 0.25), new V3(OX + 0.2, OH + 0.25, OW + 0.25));
+  const gFloor = new THREE.Mesh(new THREE.PlaneGeometry(OD, OW * 2), gold); gFloor.rotation.x = -Math.PI / 2; gFloor.position.set(OX - OD / 2, 0.01, 0); G.add(gFloor);
+  const plaque = textPlane('OWNER ONLY', 1.6, 0.32, '#5a3a00', 'bold 90px sans-serif', '#f2c14e'); plaque.position.set(OX + 0.17, OH + 0.12, 0); plaque.rotation.y = Math.PI / 2; G.add(plaque);
+  // gate bars
+  const bars = new THREE.Group(); for (let i = 0; i < 9; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, OH, 8), gold); b.position.set(0, OH / 2, -OW + 0.15 + i * (OW * 2 - 0.3) / 8); bars.add(b); } const cross = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, OW * 2), gold); cross.position.y = OH * 0.55; bars.add(cross); bars.position.x = OX + 0.05; G.add(bars);
+  const gateCol = addBox(new V3(OX - 0.05, 0, -OW), new V3(OX + 0.15, OH, OW), { gate: true });
+  const hint = textPlane('Owner key: press OWNER KEY on the menu', 1.5, 0.16, '#5a3a00', 'bold 60px sans-serif', '#fff1c2'); hint.position.set(OX + 0.2, 0.9, 0); hint.rotation.y = Math.PI / 2; G.add(hint);
+  // inside: a spinning crown on a pedestal + a throne
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 1.0, 20), new THREE.MeshLambertMaterial({ color: 0xffffff })); ped.position.set(OX - OD / 2, 0.5, 0); G.add(ped); addBox(new V3(OX - OD / 2 - 0.3, 0, -0.3), new V3(OX - OD / 2 + 0.3, 1.0, 0.3));
+  const crown = new THREE.Group(); const band = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.14, 20, 1, true), gold); band.material.side = THREE.DoubleSide; crown.add(band);
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, sp = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 8), gold); sp.position.set(Math.cos(a) * 0.2, 0.14, Math.sin(a) * 0.2); crown.add(sp); const gem = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: RAINBOW[i] })); gem.position.set(Math.cos(a) * 0.215, 0, Math.sin(a) * 0.215); crown.add(gem); }
+  crown.position.set(OX - OD / 2, 1.25, 0); G.add(crown);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd34d, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); glow.scale.set(1.6, 1.6, 1); glow.position.copy(crown.position); G.add(glow);
+  const throne = new THREE.Group(); const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 0.7), new THREE.MeshLambertMaterial({ color: 0xc0182c })); seat.position.y = 0.22; throne.add(seat); const tb = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.5, 0.8), gold); tb.position.set(-0.35, 0.75, 0); throne.add(tb); throne.position.set(OX - OD + 0.5, 0, 0.75); G.add(throne);
+  const welcome = textPlane('WELCOME, OWNER', 1.4, 0.25, '#5a3a00', 'bold 80px sans-serif'); welcome.position.set(OX - OD + 0.12, 1.9, 0); welcome.rotation.y = Math.PI / 2; G.add(welcome);
+  let t = 0, gateUp = 0;
+  L.update = dt => {
+    t += dt;
+    for (const m of toys) { m.position.y = m.userData.y + Math.sin(t * m.userData.sp * 2 + m.userData.ph) * 0.25; m.rotation.y += dt * m.userData.sp; m.rotation.x += dt * m.userData.sp * 0.5; }
+    crown.rotation.y += dt * 0.8; crown.position.y = 1.25 + Math.sin(t * 2) * 0.05; glow.material.opacity = 0.7 + Math.sin(t * 3) * 0.3;
+    if (me.owner && gateUp < 1) { if (gateUp === 0) { gateCol.disabled = true; hint.visible = false; playClunk(bars.position); } gateUp = Math.min(1, gateUp + dt * 0.6); bars.position.y = gateUp * (OH - 0.1); }
+  };
+  level = L; return L;
 }
 function buildFacility(seed) {
   if (level) { scene.remove(level.group); level.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
@@ -969,7 +1035,7 @@ let monsters = [];
 function spawnMonsters() {
   for (const m of monsters) { scene.remove(m.g); if (m.P.ground) scene.remove(m.P.ground); m.voice?.stop(); }
   monsters = [];
-  const list = (level.kind === 'shaft' || level.kind === 'hallway') ? [] : level.kind === 'meadow' ? [['shadow', new V3(420, 0, 420)]] : [['stalker', cellCenter(GRID - 1, 0)], ['crawler', cellCenter(GRID - 2, GRID - 2)], ['hollow', cellCenter(1, GRID - 1)]];
+  const list = (level.kind === 'shaft' || level.kind === 'hallway' || level.kind === 'lobby') ? [] : level.kind === 'meadow' ? [['shadow', new V3(420, 0, 420)]] : [['stalker', cellCenter(GRID - 1, 0)], ['crawler', cellCenter(GRID - 2, GRID - 2)], ['hollow', cellCenter(1, GRID - 1)]];
   list.forEach(([type, start]) => {
     const b = MONSTER_DEFS[type].build();
     const m = { type, g: b.g, P: b.P, face: b.face, pos: start.clone().setY(groundH(start.x, start.z)), spin: 0, tpos: null, ry: 0, tRy: 0, speed: 0, walk: Math.random() * 10, state: 'wander', path: [], pathKey: '', repath: 0, goalCell: null, lit: false, timer: 0, cd: 0, noise: null, twitch: new V3(), shriekT: 3 + Math.random() * 4 };
@@ -1120,6 +1186,7 @@ function buildLocalPlayer() {
   const c = document.createElement('canvas'); c.width = 256; c.height = 150; wristCtx = c.getContext('2d'); wristTex = new THREE.CanvasTexture(c); wristTex.colorSpace = THREE.SRGBColorSpace;
   arrow = new THREE.Group(); const ah = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.05, 10), new THREE.MeshBasicMaterial({ color: 0x7dff8a })); ah.rotation.x = -Math.PI / 2; arrow.add(ah); scene.add(arrow);
   wrist = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.076), new THREE.MeshBasicMaterial({ map: wristTex, transparent: true })); wrist.position.set(0, 0.05, 0.08); wrist.rotation.x = -Math.PI / 2 + 0.6; lPaw.add(wrist);
+  if (level?.kind === 'lobby') me.flash = false; flashlight.visible = me.flash; me.lens.material.color.set(me.flash ? 0xfff6d8 : 0x333333); applyEnv();
 }
 let lastWrist = '';
 function drawWrist() {
@@ -1270,13 +1337,13 @@ function desktopMove(dt) {
 // ======================= GAME ACTIONS =======================
 const hemi = scene.children.find(o => o.isHemisphereLight);
 function applyEnv() {
-  const day = level?.kind === 'meadow', shaft = level?.kind === 'shaft', hall = level?.kind === 'hallway', lit = me.mods.light;
-  const bg = day ? 0xa9d2ff : shaft ? 0x05070a : hall ? 0x221a0c : 0x030304; scene.background.set(bg); scene.fog.color.set(bg);
-  scene.fog.density = day ? 0.0045 : lit ? 0.012 : shaft ? 0.022 : hall ? 0.045 : 0.1;
-  hemi.intensity = day ? 1.9 : lit ? 2.6 : shaft ? 0.8 : hall ? 1.3 : 0.35; hemi.color.set(day ? 0xd4e6ff : hall ? 0xfff0c0 : 0x6070a0); hemi.groundColor.set(day ? 0x4f6f25 : hall ? 0x40301a : 0x201010);
-  if (catGlow) catGlow.intensity = day ? 0 : 0.9;
-  camera.far = day ? 900 : shaft ? 140 : hall ? 90 : 70; camera.updateProjectionMatrix();
-  music?.setMode?.(day || hall ? 'box' : 'ballroom');
+  const lobby = level?.kind === 'lobby', day = level?.kind === 'meadow', shaft = level?.kind === 'shaft', hall = level?.kind === 'hallway', lit = me.mods.light;
+  const bg = lobby ? 0xffc8ec : day ? 0xa9d2ff : shaft ? 0x05070a : hall ? 0x221a0c : 0x030304; scene.background.set(bg); scene.fog.color.set(bg);
+  scene.fog.density = lobby ? 0.004 : day ? 0.0045 : lit ? 0.012 : shaft ? 0.022 : hall ? 0.045 : 0.1;
+  hemi.intensity = lobby ? 2.4 : day ? 1.9 : lit ? 2.6 : shaft ? 0.8 : hall ? 1.3 : 0.35; hemi.color.set(lobby ? 0xffffff : day ? 0xd4e6ff : hall ? 0xfff0c0 : 0x6070a0); hemi.groundColor.set(lobby ? 0xffd6ec : day ? 0x4f6f25 : hall ? 0x40301a : 0x201010);
+  if (catGlow) catGlow.intensity = day || lobby ? 0 : 0.9;
+  camera.far = lobby ? 400 : day ? 900 : shaft ? 140 : hall ? 90 : 70; camera.updateProjectionMatrix();
+  music?.setMode?.(lobby || day || hall ? 'box' : 'ballroom');
 }
 function setMod(k, on) {
   if (!me.owner) return;
@@ -1714,7 +1781,8 @@ async function enterVR(fromGesture = true) {
 $('vr').onclick = () => { readMenu(); enterVR(); };
 
 // ======================= IN-VR LOBBY (needed for the store build, which opens straight into VR) =======================
-let vrMenu = null, vrMenuMode = 'main', vrCode = '', vrPressCd = 0;
+let vrMenu = null, vrMenuMode = 'main', vrCode = '', vrPressCd = 0, vrKey = '', vrCaps = false;
+function disposeUi(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(); for (const m of [].concat(o.material || [])) { if (m === M.metal) continue; m.map?.dispose(); m.dispose(); } }); }
 const FURS = ['#e08a3c', '#2b2b30', '#e8e4dc', '#8d8f96', '#7b5a3c', '#9b6bd6'];
 function btnMesh(label, w, h, col = '#1b1b20', ink = '#e9e4da') {
   const tex = canvasTex(256, Math.round(256 * h / w), (g, cw, ch) => { g.fillStyle = col; g.fillRect(0, 0, cw, ch); g.strokeStyle = '#d3122b'; g.lineWidth = 6; g.strokeRect(3, 3, cw - 6, ch - 6); g.fillStyle = ink; g.font = `${Math.min(ch * 0.5, 64)}px Special Elite, monospace`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, cw / 2, ch / 2); });
@@ -1722,18 +1790,32 @@ function btnMesh(label, w, h, col = '#1b1b20', ink = '#e9e4da') {
 }
 function openVrMenu() {
   const group = new THREE.Group(), buttons = [];
-  if (vrMenu) { group.position.copy(vrMenu.group.position); group.quaternion.copy(vrMenu.group.quaternion); scene.remove(vrMenu.group); }
+  if (vrMenu) { group.position.copy(vrMenu.group.position); group.quaternion.copy(vrMenu.group.quaternion); scene.remove(vrMenu.group); disposeUi(vrMenu.group); }
   else { camera.getWorldPosition(_c); const dir = new V3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion())); dir.y = 0; dir.normalize();
     group.position.copy(_c).addScaledVector(dir, 0.55); group.position.y = _c.y - 0.12; group.lookAt(_c.x, group.position.y, _c.z); }
-  const bg = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.78), new THREE.MeshBasicMaterial({ color: 0x0a0a0c, transparent: true, opacity: 0.92 })); bg.position.z = -0.02; group.add(bg);
-  const title = textPlane('PAWED', 0.7, 0.13, '#d3122b', '96px Creepster, Impact, sans-serif'); title.position.set(0, 0.31, 0); group.add(title);
-  const stat = textPlane(vrStatus || 'Press a button with your paw', 0.9, 0.05, '#e8c36b', '40px Special Elite, monospace'); stat.position.set(0, 0.22, 0); group.add(stat);
-  const add = (label, x, y, w, h, fn, col) => { const m = btnMesh(label, w, h, col); m.position.set(x, y, 0); group.add(m); buttons.push({ m, w, h, fn }); };
+  const keyMode = vrMenuMode === 'owner'; let keyExtra = {};
+  const bg = new THREE.Mesh(new THREE.PlaneGeometry(1.0, keyMode ? 0.86 : 0.86), new THREE.MeshBasicMaterial({ color: keyMode ? 0x1a1204 : 0x0a0a0c, transparent: true, opacity: 0.92 })); bg.position.z = -0.02; group.add(bg);
+  const title = textPlane(keyMode ? 'OWNER KEY' : 'PAWED', 0.7, 0.13, '#d3122b', '96px Creepster, Impact, sans-serif'); title.position.set(0, 0.35, 0); group.add(title);
+  const stat = textPlane(vrStatus || 'Press a button with your paw', 0.9, 0.05, '#e8c36b', '40px Special Elite, monospace'); stat.position.set(0, 0.26, 0); group.add(stat);
+  const add = (label, x, y, w, h, fn, col, ink) => { const m = btnMesh(label, w, h, col, ink); m.position.set(x, y, 0); group.add(m); buttons.push({ m, w, h, fn, label }); };
   if (vrMenuMode === 'main') {
     add('PLAY SOLO', -0.25, 0.08, 0.42, 0.12, () => { startSolo(); });
     add('HOST GAME', 0.25, 0.08, 0.42, 0.12, () => { startHost(); });
     add('JOIN GAME', 0, -0.08, 0.92, 0.12, () => { vrMenuMode = 'join'; vrCode = ''; openVrMenu(); });
-    FURS.forEach((c, i) => add(me.color === c ? '*' : '', -0.375 + i * 0.15, -0.26, 0.12, 0.1, () => { me.color = c; buildLocalPlayer(); openVrMenu(); }, c));
+    FURS.forEach((c, i) => add(me.color === c ? '*' : '', -0.375 + i * 0.15, -0.22, 0.12, 0.09, () => { me.color = c; buildLocalPlayer(); openVrMenu(); }, c));
+    add(me.owner ? 'OWNER KEY: ACCEPTED' : 'OWNER KEY', 0, -0.35, 0.92, 0.09, () => { if (me.owner) { setStatus('You are the owner. Press B for the mod menu.'); return; } vrMenuMode = 'owner'; vrKey = ''; setStatus('Type your owner password'); }, '#3a2a08', '#f2c14e');
+  } else if (keyMode) {
+    const disp = textPlane(vrKey || '…', 0.94, 0.06, '#f2c14e', '44px monospace'); disp.position.set(0, 0.19, 0); group.add(disp);
+    const cnt = textPlane(vrKey.length + ' letters   ' + (vrCaps ? 'CAPITALS' : 'small letters'), 0.6, 0.035, '#bba76a', '30px monospace'); cnt.position.set(0, 0.145, 0); group.add(cnt);
+    keyExtra = { disp, cnt };
+    const typeKey = ch => { vrKey += ch; refreshKeyDisp(); };
+    const rows = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL-', 'ZXCVBNM_'];
+    rows.forEach((row, r) => [...row].forEach((ch, i) => { const c = /[A-Z]/.test(ch) ? (vrCaps ? ch : ch.toLowerCase()) : ch; add(c, -0.414 + i * 0.092 + (r === 3 ? 0.184 : 0), 0.08 - r * 0.09, 0.084, 0.078, () => typeKey(c), '#2a2416', '#fff1c2'); }));
+    add(vrCaps ? 'abc' : 'ABC', -0.372, 0.08 - 3 * 0.09, 0.16, 0.078, () => { vrCaps = !vrCaps; openVrMenu(); }, '#4a3a10', '#f2c14e');
+    add('BACK', -0.345, -0.36, 0.21, 0.08, () => { vrMenuMode = 'main'; setStatus('Press a button with your paw'); });
+    add('DEL', -0.115, -0.36, 0.21, 0.08, () => { vrKey = vrKey.slice(0, -1); refreshKeyDisp(); });
+    add('CLEAR', 0.115, -0.36, 0.21, 0.08, () => { vrKey = ''; refreshKeyDisp(); });
+    add('OK', 0.345, -0.36, 0.21, 0.08, async () => { setStatus('Checking…'); if (await useOwnerKey(vrKey)) { vrMenuMode = 'main'; vrKey = ''; setStatus('Owner key accepted! Golden name + mod menu (B).'); showMsg('WELCOME, OWNER', 3, '#f2c14e'); } else setStatus('That key is wrong. Check it and try again.'); }, '#3a2a08', '#f2c14e');
   } else {
     const disp = textPlane('CODE: ' + (vrCode || '_____'), 0.6, 0.07, '#7dff8a', '56px monospace'); disp.position.set(0, 0.15, 0); group.add(disp);
     const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1742,23 +1824,30 @@ function openVrMenu() {
     add('DEL', 0, -0.32, 0.26, 0.08, () => { vrCode = vrCode.slice(0, -1); openVrMenu(); });
     add('JOIN', 0.3, -0.32, 0.26, 0.08, () => { $('code').value = vrCode; startJoin(); }, '#5a0a14');
   }
-  scene.add(group); vrMenu = { group, buttons };
+  scene.add(group); vrMenu = { ...keyExtra, group, buttons };
+}
+// update just the typed key text (no full rebuild per key press)
+function refreshKeyDisp() {
+  if (!vrMenu?.disp) return; const g = vrMenu.group;
+  const swap = (old, mk) => { const n = mk(); n.position.copy(old.position); g.remove(old); disposeUi(old); g.add(n); return n; };
+  vrMenu.disp = swap(vrMenu.disp, () => textPlane(vrKey || '…', 0.94, 0.06, '#f2c14e', '44px monospace'));
+  vrMenu.cnt = swap(vrMenu.cnt, () => textPlane(vrKey.length + ' letters   ' + (vrCaps ? 'CAPITALS' : 'small letters'), 0.6, 0.035, '#bba76a', '30px monospace'));
 }
 let vrStatus = '';
-function closeVrMenu() { if (vrMenu) { scene.remove(vrMenu.group); vrMenu = null; } }
+function closeVrMenu() { if (vrMenu) { scene.remove(vrMenu.group); disposeUi(vrMenu.group); vrMenu = null; } }
 const _lp = new V3();
 function updateVrMenu(dt) {
   if (!vrMenu) return; vrPressCd -= dt; if (vrPressCd > 0) return;
   for (const paw of [lPaw, rPaw]) for (const b of vrMenu.buttons) {
     _lp.copy(paw.position); b.m.worldToLocal(_lp);
-    if (Math.abs(_lp.x) < b.w / 2 && Math.abs(_lp.y) < b.h / 2 && _lp.z < 0.07 && _lp.z > -0.06) { vrPressCd = 0.45; playTap(paw.position, 0.3); for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 0.5, 40); b.fn(); return; }
+    if (Math.abs(_lp.x) < b.w / 2 && Math.abs(_lp.y) < b.h / 2 && _lp.z < 0.07 && _lp.z > -0.06) { vrPressCd = vrMenuMode === 'owner' ? 0.3 : 0.45; playTap(paw.position, 0.3); for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 0.5, 40); b.fn(); return; }
   }
 }
 try { const saved = JSON.parse(localStorage.getItem('pawtag-lo') || '{}'); if (saved.name) $('name').value = saved.name; if (saved.fur) $('fur').value = saved.fur; } catch (e) {}
 ['name', 'fur'].forEach(id => $(id).addEventListener('change', () => { try { localStorage.setItem('pawtag-lo', JSON.stringify({ name: $('name').value, fur: $('fur').value })); } catch (e) {} }));
 document.addEventListener('keydown', e => { if (e.code === 'Escape' && deskMode) { deskMode = false; $('menu').style.display = 'grid'; $('cross').style.display = 'none'; } });
 // show a slowly orbiting preview behind the menu
-buildLevel(12345); spawnMonsters(); applyEnv(); rig.position.set(CELL * 1.5, 0.6, CELL * 1.5);
+buildLevel(12345, -1); spawnMonsters(); applyEnv(); rig.position.set(0, 0, 2.5);
 // Installed store app (PWA): Meta treats the icon tap as the gesture, so go straight into VR and use the in-VR lobby.
 if (window.getDigitalGoodsService !== undefined) { me.color = $('fur').value; enterVR(false); }
 }
