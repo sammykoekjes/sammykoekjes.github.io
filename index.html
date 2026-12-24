@@ -43,7 +43,7 @@ button:disabled{opacity:.4;cursor:default}
  <div id="card">
   <h1>PAWED<small>A cat. A dark facility. Things that hunt.</small></h1>
   <div class="row"><input id="name" maxlength="12" placeholder="Cat name" aria-label="Cat name"><select id="fur" aria-label="Fur colour"><option value="#e08a3c">Orange tabby</option><option value="#2b2b30">Black</option><option value="#e8e4dc">White</option><option value="#8d8f96">Grey</option><option value="#7b5a3c">Brown</option><option value="#9b6bd6">Purple</option></select></div>
-  <div class="row"><button id="solo">Play solo</button><button id="host">Host game</button></div>
+  <div class="row"><button id="solo">Play solo</button><button id="host">Host game</button><button id="pub">Public</button></div>
   <div class="row"><input id="code" maxlength="5" placeholder="Room code" aria-label="Room code" style="text-transform:uppercase"><button id="join">Join</button></div>
   <div class="row"><input id="owner" type="password" autocomplete="off" placeholder="Owner password (only if you have one)" aria-label="Owner key"></div>
   <div id="status"></div>
@@ -255,6 +255,115 @@ function buildLevel(seed, idx = 0) {
   colliders = []; terrainFn = null; extraSdf = null;
   return idx === -1 ? buildLobby(seed) : idx === 3 ? buildHallway(seed) : idx === 2 ? buildShaft(seed) : idx === 1 ? buildMeadow(seed) : buildFacility(seed);
 }
+// ======================= LOBBY COMPUTER (Gorilla Tag style terminal) =======================
+const term = { mode: 'ROOM', input: '', ch: 0, rgb: [9, 5, 2], msg: '', obj: null };
+function hexToLv(hex) { const c = new THREE.Color(hex); return [c.r, c.g, c.b].map(v => Math.round(v * 9)); }
+function lvToHex(lv) { return '#' + lv.map(v => Math.round(v / 9 * 255).toString(16).padStart(2, '0')).join(''); }
+function setPawColor(hex) { me.color = hex; for (const p of [lPaw, rPaw]) p?.traverse(o => { if (o.material?.map === furTex) o.material.color.set(hex); }); }
+function saveProfile() { try { localStorage.setItem('pawtag-lo', JSON.stringify({ name: me.name, fur: me.color })); } catch (e) {} $('name').value = me.name; }
+function buildComputer(G) {
+  const RB = ['#ff5e7e', '#ff9f43', '#ffd93d', '#6bdb6b', '#4fc3ff', '#7c6cff', '#d86cff'];
+  const root = new THREE.Group(); root.position.set(0, 0, 1.0); G.add(root);
+  const deskM = new THREE.MeshLambertMaterial({ color: 0xffffff }), legM = new THREE.MeshLambertMaterial({ color: 0x7c6cff });
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.06, 0.75), deskM); top.position.set(0, 0.86, 0); root.add(top);
+  for (const [x, z] of [[-0.6, -0.32], [0.6, -0.32], [-0.6, 0.32], [0.6, 0.32]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.86, 0.06), legM); l.position.set(x, 0.43, z); root.add(l); }
+  addBox(new V3(-0.65, 0, 0.65), new V3(0.65, 0.89, 1.375));
+  // monitor with a rainbow frame
+  const mon = new THREE.Group(); mon.position.set(0, 1.42, -0.2); mon.rotation.x = -0.12; root.add(mon);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.7, 0.06), new THREE.MeshLambertMaterial({ map: canvasTex(256, 170, (g, w, h) => { const gr = g.createLinearGradient(0, 0, w, h); RB.forEach((c, i) => gr.addColorStop(i / 6, c)); g.fillStyle = gr; g.fillRect(0, 0, w, h); }) })); mon.add(frame);
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.08), legM); stand.position.set(0, 1.12, -0.24); root.add(stand);
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 640; const sTex = new THREE.CanvasTexture(cv); sTex.colorSpace = THREE.SRGBColorSpace;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.6), new THREE.MeshBasicMaterial({ map: sTex })); screen.position.z = 0.031; mon.add(screen);
+  // keyboard: tilted board, keys sit on top
+  const kb = new THREE.Group(); kb.position.set(0, 0.97, 0.12); kb.rotation.x = 0.38; root.add(kb);
+  const board = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.04, 0.52), new THREE.MeshLambertMaterial({ color: 0x2a2440 })); board.position.set(0, -0.02, -0.05); kb.add(board);
+  const keys = [], side = new THREE.MeshLambertMaterial({ color: 0xdddddd });
+  const key = (label, act, x, z, w, bg, ink = '#222') => {
+    const tex = canvasTex(Math.round(256 * w / 0.13), 128, (g, cw, ch) => { g.fillStyle = bg; g.fillRect(0, 0, cw, ch); g.fillStyle = ink; g.font = `bold ${label.length > 2 ? 44 : 70}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, cw / 2, ch / 2 + 4); });
+    const topM = new THREE.MeshLambertMaterial({ map: tex, emissive: 0x000000 });
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.022, 0.058), [side, side, topM, side, side, side]); m.position.set(x, 0.011, z); kb.add(m);
+    keys.push({ m, act, w, d: 0.058, topM, dip: 0 });
+  };
+  const MODES = [['ROOM', '#4fc3ff'], ['NAME', '#6bdb6b'], ['COLOR', '#ff9f43'], ['MIC', '#d86cff'], ['OWNER', '#ffd93d']];
+  MODES.forEach(([md, c], i) => key(md, { mode: md }, -0.405 + i * 0.165, -0.24, 0.15, c));
+  const rows = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
+  rows.forEach((r, ri) => [...r].forEach((ch, i) => key(ch, { ch }, -0.48 + [0, 0, 0.02, 0.05][ri] + i * 0.068, -0.14 + ri * 0.068, 0.058, '#fff7fc')));
+  key('DEL', { del: 1 }, 0.09, -0.14 + 3 * 0.068, 0.12, '#ff5e7e', '#fff');
+  [1, 2, 3].forEach(n => key('OPTION ' + n, { opt: n }, 0.36, -0.14 + (n - 1) * 0.068, 0.24, '#ffd93d'));
+  key('ENTER', { enter: 1 }, 0.36, -0.14 + 3 * 0.068, 0.24, '#6bdb6b', '#fff');
+  const front = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.3, 0.02), new THREE.MeshLambertMaterial({ color: 0x7c6cff })); front.position.set(0, 0.68, 0.36); root.add(front);
+  const sign = textPlane('COMPUTER', 0.8, 0.16, '#ffffff', 'bold 90px sans-serif'); sign.position.set(0, 0.68, 0.372); root.add(sign);
+  const o = { root, keys, cv, sTex, kb, cd: 0, inside: [null, null] };
+  term.obj = o; term.rgb = hexToLv(me.color); termDraw();
+  return o;
+}
+function termDraw() {
+  const o = term.obj; if (!o) return; const g = o.cv.getContext('2d'), W = 1024, H = 640;
+  g.fillStyle = '#14102a'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#ffd93d'; g.font = 'bold 46px monospace'; g.fillText('PAWED COMPUTER', 36, 66);
+  g.fillStyle = '#8f86c9'; g.font = '30px monospace'; g.fillText('MODE: ', 640, 66); g.fillStyle = '#fff'; g.fillText(term.mode, 750, 66);
+  g.fillStyle = '#3a3366'; g.fillRect(36, 88, W - 72, 4);
+  const L = []; const line = (t, c = '#e8e4ff') => L.push([t, c]);
+  if (term.mode === 'ROOM') {
+    line(net.mode === 'solo' && !net.busy ? 'Not in a room.' : 'Room: ' + (net.code || '...'), '#4fc3ff');
+    line('Type a code + ENTER to join or create a room.');
+    line('CODE: ' + term.input + (Math.floor(performance.now() / 500) % 2 ? '_' : ' '), '#fff');
+    line(''); line('OPTION 1: JOIN PUBLIC SERVER (max 10 cats)', '#ffd93d'); line('OPTION 2: MAKE A PRIVATE ROOM', '#ffd93d'); line('OPTION 3: PLAY SOLO', '#ffd93d');
+  } else if (term.mode === 'NAME') {
+    line('Your name: ' + me.name, '#6bdb6b'); line('Type a new name + ENTER (max 12).'); line('NAME: ' + term.input + '_', '#fff');
+  } else if (term.mode === 'COLOR') {
+    const nm = ['RED', 'GREEN', 'BLUE'];
+    line('OPTION 1/2/3 picks RED, GREEN or BLUE.'); line('Then press 0-9 to set it. ENTER saves.');
+    nm.forEach((n, i) => line((term.ch === i ? '> ' : '  ') + n.padEnd(6) + '█'.repeat(term.rgb[i]) + '·'.repeat(9 - term.rgb[i]) + ' ' + term.rgb[i], ['#ff6b6b', '#6bdb6b', '#5fb4ff'][i]));
+  } else if (term.mode === 'MIC') {
+    line('Microphone: ' + (voice.state === 'none' ? 'NOT ALLOWED' : !voice.asked ? (voice.pref === false ? 'OFF' : 'ON (asks when you join)') : voice.on ? 'ON' : 'OFF'), '#d86cff');
+    line(''); line('OPTION 1: MIC ON', '#ffd93d'); line('OPTION 2: MIC OFF', '#ffd93d');
+    line(''); line('In a game: left X mutes you, left Y opens'); line('the voice menu to mute other cats.');
+  } else if (term.mode === 'OWNER') {
+    line(me.owner ? 'You are the owner! Golden name + mod menu (B).' : 'Type the owner password + ENTER.', '#ffd93d');
+    if (!me.owner) line('PASSWORD: ' + '*'.repeat(term.input.length) + '_', '#fff');
+  }
+  g.font = '34px monospace'; L.forEach(([t, c], i) => { g.fillStyle = c; g.fillText(t, 36, 150 + i * 50); });
+  if (term.mode === 'COLOR') { g.fillStyle = lvToHex(term.rgb); g.fillRect(800, 300, 160, 160); g.strokeStyle = '#fff'; g.lineWidth = 4; g.strokeRect(800, 300, 160, 160); }
+  g.fillStyle = '#3a3366'; g.fillRect(36, 540, W - 72, 4);
+  g.fillStyle = '#e8c36b'; g.font = '28px monospace'; g.fillText((term.msg || vrStatus || '').slice(0, 62), 36, 584);
+  g.fillStyle = '#8f86c9'; g.font = '24px monospace'; g.fillText('Press ROOM, NAME, COLOR, MIC or OWNER to switch.', 36, 622);
+  o.sTex.needsUpdate = true;
+}
+function termKey(a) {
+  term.msg = '';
+  if (a.mode) { term.mode = a.mode; term.input = ''; return termDraw(); }
+  const m = term.mode, busy = net.busy || gameStarted;
+  if (a.del) { term.input = term.input.slice(0, -1); return termDraw(); }
+  if (m === 'COLOR') {
+    if (a.opt) term.ch = a.opt - 1;
+    else if (a.ch && /[0-9]/.test(a.ch)) { term.rgb[term.ch] = +a.ch; setPawColor(lvToHex(term.rgb)); }
+    else if (a.enter) { saveProfile(); term.msg = 'Color saved!'; }
+    return termDraw();
+  }
+  if (a.ch) { const max = m === 'NAME' ? 12 : m === 'OWNER' ? 24 : 8; if (term.input.length < max && m !== 'MIC') term.input += m === 'OWNER' ? a.ch.toLowerCase() : a.ch; return termDraw(); }
+  if (m === 'ROOM') {
+    if (busy) { term.msg = gameStarted ? 'You are already in a game.' : 'Connecting… wait a moment.'; return termDraw(); }
+    if (a.opt === 1) joinPublic(1); else if (a.opt === 2) hostRoom(makeCode()); else if (a.opt === 3) startSolo();
+    else if (a.enter) { if (term.input.length < 3) term.msg = 'Type a code first (3-8 letters).'; else joinRoom(term.input); }
+  } else if (m === 'NAME' && a.enter) { if (term.input) { me.name = term.input; saveProfile(); term.msg = 'Name saved: ' + me.name; term.input = ''; } }
+  else if (m === 'MIC') { if (a.opt === 1) { voice.pref = true; if (voice.asked) setMicOn(true); else askMic(); } else if (a.opt === 2) { voice.pref = false; setMicOn(false); } }
+  else if (m === 'OWNER' && a.enter && !me.owner) { const pw = term.input; term.input = ''; term.msg = 'Checking…'; termDraw(); useOwnerKey(pw).then(ok => { term.msg = ok ? 'Owner password accepted!' : 'Wrong password.'; if (ok) showMsg('WELCOME, OWNER', 3, '#f2c14e'); termDraw(); }); return; }
+  termDraw();
+}
+const _kp = new V3();
+function updateComputer(dt) {
+  const o = term.obj; if (!o || !lPaw) return; o.cd -= dt;
+  for (const k of o.keys) if (k.dip > 0) { k.dip -= dt; k.m.position.y = k.dip > 0 ? 0.004 : 0.011; }
+  o.keys.forEach(k => { const on = k.act.mode === term.mode; k.topM.emissive.setHex(on ? 0x444444 : 0x000000); });
+  [lPaw, rPaw].forEach((paw, pi) => {
+    _kp.copy(paw.position); o.kb.worldToLocal(_kp); let hit = null;
+    if (_kp.y < 0.055 && _kp.y > -0.04) for (const k of o.keys) if (Math.abs(_kp.x - k.m.position.x) < k.w / 2 && Math.abs(_kp.z - k.m.position.z) < k.d / 2 + 0.004) { hit = k; break; }
+    if (hit && hit !== o.inside[pi] && o.cd <= 0) { o.cd = 0.15; hit.dip = 0.12; playTap(paw.position, 0.25); const h = hands[pi ? 'right' : 'left']; if (h) pulse(h, 0.4, 30); termKey(hit.act); }
+    o.inside[pi] = hit;
+  });
+  if (term.mode === 'ROOM' && Math.floor(performance.now() / 500) !== term.blink) { term.blink = Math.floor(performance.now() / 500); termDraw(); }
+}
 function buildLobby(seed) {
   const G = new THREE.Group(); scene.add(G);
   const R = 9;
@@ -300,7 +409,7 @@ function buildLobby(seed) {
   // gate bars
   const bars = new THREE.Group(); for (let i = 0; i < 9; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, OH, 8), gold); b.position.set(0, OH / 2, -OW + 0.15 + i * (OW * 2 - 0.3) / 8); bars.add(b); } const cross = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, OW * 2), gold); cross.position.y = OH * 0.55; bars.add(cross); bars.position.x = OX + 0.05; G.add(bars);
   const gateCol = addBox(new V3(OX - 0.05, 0, -OW), new V3(OX + 0.15, OH, OW), { gate: true });
-  const hint = textPlane('Owner key: press OWNER KEY on the menu', 1.5, 0.16, '#5a3a00', 'bold 60px sans-serif', '#fff1c2'); hint.position.set(OX + 0.2, 0.9, 0); hint.rotation.y = Math.PI / 2; G.add(hint);
+  const hint = textPlane('Owner password: use the COMPUTER (OWNER)', 1.5, 0.16, '#5a3a00', 'bold 60px sans-serif', '#fff1c2'); hint.position.set(OX + 0.2, 0.9, 0); hint.rotation.y = Math.PI / 2; G.add(hint);
   // inside: a spinning crown on a pedestal + a throne
   const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 1.0, 20), new THREE.MeshLambertMaterial({ color: 0xffffff })); ped.position.set(OX - OD / 2, 0.5, 0); G.add(ped); addBox(new V3(OX - OD / 2 - 0.3, 0, -0.3), new V3(OX - OD / 2 + 0.3, 1.0, 0.3));
   const crown = new THREE.Group(); const band = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.14, 20, 1, true), gold); band.material.side = THREE.DoubleSide; crown.add(band);
@@ -309,9 +418,11 @@ function buildLobby(seed) {
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd34d, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); glow.scale.set(1.6, 1.6, 1); glow.position.copy(crown.position); G.add(glow);
   const throne = new THREE.Group(); const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 0.7), new THREE.MeshLambertMaterial({ color: 0xc0182c })); seat.position.y = 0.22; throne.add(seat); const tb = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.5, 0.8), gold); tb.position.set(-0.35, 0.75, 0); throne.add(tb); throne.position.set(OX - OD + 0.5, 0, 0.75); G.add(throne);
   const welcome = textPlane('WELCOME, OWNER', 1.4, 0.25, '#5a3a00', 'bold 80px sans-serif'); welcome.position.set(OX - OD + 0.12, 1.9, 0); welcome.rotation.y = Math.PI / 2; G.add(welcome);
+  buildComputer(G);
+  L.dispose = () => { term.obj = null; };
   let t = 0, gateUp = 0;
   L.update = dt => {
-    t += dt;
+    t += dt; updateComputer(dt);
     for (const m of toys) { m.position.y = m.userData.y + Math.sin(t * m.userData.sp * 2 + m.userData.ph) * 0.25; m.rotation.y += dt * m.userData.sp; m.rotation.x += dt * m.userData.sp * 0.5; }
     crown.rotation.y += dt * 0.8; crown.position.y = 1.25 + Math.sin(t * 2) * 0.05; glow.material.opacity = 0.7 + Math.sin(t * 3) * 0.3;
     if (me.owner && gateUp < 1) { if (gateUp === 0) { gateCol.disabled = true; hint.visible = false; playClunk(bars.position); } gateUp = Math.min(1, gateUp + dt * 0.6); bars.position.y = gateUp * (OH - 0.1); }
@@ -1184,7 +1295,7 @@ function buildLocalPlayer() {
   const lens = new THREE.Mesh(new THREE.CircleGeometry(0.02, 12), new THREE.MeshBasicMaterial({ color: 0xfff6d8 })); lens.position.set(0.035, 0.03, -0.081); lens.rotation.y = Math.PI; rPaw.add(lens); me.lens = lens;
   if (!catGlow) { catGlow = new THREE.PointLight(0x9fb4ff, 0.9, 4.5, 1.6); camera.add(catGlow); catGlow.position.set(0, 0.1, 0); }
   const c = document.createElement('canvas'); c.width = 256; c.height = 150; wristCtx = c.getContext('2d'); wristTex = new THREE.CanvasTexture(c); wristTex.colorSpace = THREE.SRGBColorSpace;
-  arrow = new THREE.Group(); const ah = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.05, 10), new THREE.MeshBasicMaterial({ color: 0x7dff8a })); ah.rotation.x = -Math.PI / 2; arrow.add(ah); scene.add(arrow);
+  if (arrow) scene.remove(arrow); arrow = new THREE.Group(); const ah = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.05, 10), new THREE.MeshBasicMaterial({ color: 0x7dff8a })); ah.rotation.x = -Math.PI / 2; arrow.add(ah); scene.add(arrow);
   wrist = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.076), new THREE.MeshBasicMaterial({ map: wristTex, transparent: true })); wrist.position.set(0, 0.05, 0.08); wrist.rotation.x = -Math.PI / 2 + 0.6; lPaw.add(wrist);
   if (level?.kind === 'lobby') me.flash = false; flashlight.visible = me.flash; me.lens.material.color.set(me.flash ? 0xfff6d8 : 0x333333); applyEnv();
 }
@@ -1420,33 +1531,56 @@ const players = {}; // id -> {name,color,h,hq,lh,rh,fd,fl,ghost}
 const avatars = {};
 function send(m) { if (net.host?.open) net.host.send(m); }
 function broadcast(m, except) { for (const c of net.conns) if (c.open && c !== except) c.send(m); }
-function setStatus(s) { $('status').textContent = s; vrStatus = s; if (vrMenu && !gameStarted) openVrMenu(); }
+function setStatus(s) { $('status').textContent = s; vrStatus = s; if (vrMenu && !gameStarted) openVrMenu(); termDraw(); }
 function makeCode() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += a[Math.floor(Math.random() * a.length)]; return s; }
 function startSolo() { net.mode = 'solo'; net.ready = true; newRound(Math.floor(Math.random() * 1e9)); setStatus('Solo game ready.'); enableStart(); }
-function startHost() {
+const MAX_PLAYERS = 10;
+function resetNet() { const old = net.peer; net.peer = null; try { old?.destroy(); } catch (e) {} net.conns = []; net.host = null; net.mode = 'solo'; net.ready = false; net.code = ''; net.busy = false; net.myId = 'H'; for (const id in players) { delete players[id]; removeAvatar(id); } }
+function startHost() { hostRoom(makeCode()); }
+function startJoin() { const code = $('code').value.trim().toUpperCase(); if (code.length < 3) return setStatus('Type the room code first.'); joinRoom(code); }
+// public servers: PUBLIC1, PUBLIC2, ... each holds 10 cats. Full? try the next one. Missing? create it.
+function joinPublic(n = 1) { if (n > 50) { resetNet(); return setStatus('Could not find a public server. Try again.'); } joinRoom('PUBLIC' + n, { pub: n }); }
+function roomLabel(code, pub) { return pub ? 'public server ' + pub : 'room ' + code; }
+function hostRoom(code, opts = {}) {
   if (!window.Peer) { setStatus('Multiplayer library did not load. Playing solo.'); return startSolo(); }
-  net.mode = 'host'; net.code = makeCode(); setStatus('Opening room…');
-  net.peer = new Peer(ROOM_PREFIX + net.code); net.peer.on('call', onCall); askMic();
-  net.peer.on('open', () => { setStatus('Room code: ' + net.code + '  — friends type this and press Join.'); net.ready = true; newRound(Math.floor(Math.random() * 1e9)); enableStart(); });
-  net.peer.on('connection', c => {
-    c.on('open', () => { net.conns.push(c); c.send({ t: 'init', seed: level.seed, id: c.peer, lives: level.lives, lvl: levelIndex }); });
-    c.on('data', d => onHostData(c, d));
+  resetNet(); net.mode = 'host'; net.code = code; net.busy = true; setStatus('Opening ' + roomLabel(code, opts.pub) + '…');
+  const peer = net.peer = new Peer(ROOM_PREFIX + code); peer.on('call', onCall); askMic();
+  peer.on('open', () => { if (net.peer !== peer) return; net.busy = false; setStatus(opts.pub ? 'You are in public server ' + opts.pub + ' (max 10 cats).' : 'Room code: ' + code + '  — friends type this and press Join.'); net.ready = true; newRound(Math.floor(Math.random() * 1e9)); enableStart(); });
+  peer.on('connection', c => {
+    c.on('open', () => {
+      if (net.conns.length >= MAX_PLAYERS - 1) { c.send({ t: 'full' }); setTimeout(() => c.close(), 600); return; } // room is full
+      net.conns.push(c); c.send({ t: 'init', seed: level.seed, id: c.peer, lives: level.lives, lvl: levelIndex });
+    });
+    c.on('data', d => { if (net.conns.includes(c)) onHostData(c, d); });
     c.on('close', () => { net.conns = net.conns.filter(x => x !== c); delete players[c.peer]; removeAvatar(c.peer); });
   });
-  net.peer.on('error', e => setStatus('Network error: ' + e.type + (e.type === 'unavailable-id' ? ' (try again)' : '')));
-}
-function startJoin() {
-  const code = $('code').value.trim().toUpperCase(); if (code.length < 4) return setStatus('Type the room code first.');
-  if (!window.Peer) return setStatus('Multiplayer library did not load.');
-  net.mode = 'client'; net.code = code; setStatus('Connecting to ' + code + '…');
-  net.peer = new Peer(); net.peer.on('call', onCall); askMic();
-  net.peer.on('open', id => {
-    net.myId = id; const c = net.peer.connect(ROOM_PREFIX + code, { reliable: true }); net.host = c;
-    c.on('open', async () => { c.send({ t: 'hello', name: me.name, color: me.color, sig: await ownerSign('owner:' + id) }); setStatus('Connected. Waiting for the level…'); });
-    c.on('data', onClientData);
-    c.on('close', () => { setStatus('Host left the game.'); showMsg('HOST LEFT', 5, '#e8c36b'); });
+  peer.on('error', e => {
+    if (net.peer !== peer) return;
+    if (e.type === 'unavailable-id' && !net.ready && (opts.tries | 0) < 3) return joinRoom(code, { ...opts, tries: (opts.tries | 0) + 1 }); // someone made it first: join them
+    net.busy = false; setStatus('Network error: ' + e.type);
   });
-  net.peer.on('error', e => setStatus('Could not join: ' + e.type));
+}
+function joinRoom(code, opts = {}) {
+  if (!window.Peer) return setStatus('Multiplayer library did not load.');
+  resetNet(); net.mode = 'client'; net.code = code; net.busy = true; setStatus((opts.pub ? 'Looking for ' : 'Connecting to ') + roomLabel(code, opts.pub) + '…');
+  const peer = net.peer = new Peer(); peer.on('call', onCall); askMic();
+  const giveUp = setTimeout(() => { if (net.peer === peer && !net.ready) { resetNet(); setStatus('Could not connect. Try again.'); } }, 20000);
+  peer.on('open', id => {
+    if (net.peer !== peer) return;
+    net.myId = id; const c = peer.connect(ROOM_PREFIX + code, { reliable: true }); net.host = c;
+    c.on('open', async () => { c.send({ t: 'hello', name: me.name, color: me.color, sig: await ownerSign('owner:' + id) }); setStatus('Connected. Waiting for the level…'); });
+    c.on('data', d => {
+      if (d.t === 'full') { clearTimeout(giveUp); if (opts.pub) joinPublic(opts.pub + 1); else { resetNet(); setStatus('Room ' + code + ' is full (10 cats max).'); } return; }
+      if (d.t === 'init') { clearTimeout(giveUp); net.busy = false; if (opts.pub && !net.ready) setTimeout(() => setStatus('You are in public server ' + opts.pub + '.'), 50); }
+      onClientData(d);
+    });
+    c.on('close', () => { if (net.host !== c) return; setStatus('Host left the game.'); showMsg('HOST LEFT', 5, '#e8c36b'); });
+  });
+  peer.on('error', e => {
+    if (net.peer !== peer) return;
+    if (e.type === 'peer-unavailable' && !net.ready) { clearTimeout(giveUp); return hostRoom(code, opts); } // nobody there yet: create it
+    net.busy = false; setStatus('Could not join: ' + e.type);
+  });
 }
 function onHostData(c, d) {
   const p = players[c.peer];
@@ -1521,10 +1655,10 @@ async function askMic() {
   if (voice.asked) return; voice.asked = true; initAudio();
   if (navigator.mediaDevices?.getUserMedia) try {
     voice.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
-    voice.stream = voice.mic; voice.state = 'mic'; setMicOn(true);
+    voice.stream = voice.mic; voice.state = 'mic'; setMicOn(voice.pref !== false); termDraw();
     showMsg('MIC ON\nX: mute yourself\nY: voice menu', 4, '#7dff8a'); return;
   } catch (e) { console.warn('mic', e); }
-  voice.stream = AC.createMediaStreamDestination().stream; voice.state = 'none'; lastWrist = ''; // silent stream: you can still hear the others
+  voice.stream = AC.createMediaStreamDestination().stream; voice.state = 'none'; lastWrist = ''; termDraw(); // silent stream: you can still hear the others
   showMsg('NO MICROPHONE\nYou can still hear others.\nAllow the mic to talk.', 5, '#e8c36b');
 }
 function setMicOn(on) { voice.on = on; voice.mic?.getAudioTracks().forEach(t => t.enabled = on); lastWrist = ''; if (voice.panel) openVoicePanel(); }
@@ -1813,9 +1947,9 @@ function tick() {
 renderer.setAnimationLoop(tick);
 
 // ======================= MENU =======================
-function readMenu() { me.name = ($('name').value.trim() || 'Cat').slice(0, 12); me.color = $('fur').value; }
+function readMenu() { me.name = ($('name').value.trim() || me.name || 'Cat').slice(0, 12); me.color = $('fur').value || me.color; }
 let gameStarted = false;
-function enableStart() { gameStarted = true; closeVrMenu(); $('vr').disabled = false; $('desk').disabled = false; ['solo', 'host', 'join'].forEach(id => $(id).disabled = true); buildLocalPlayer(); respawn(); }
+function enableStart() { gameStarted = true; closeVrMenu(); $('vr').disabled = false; $('desk').disabled = false; ['solo', 'host', 'join', 'pub'].forEach(id => $(id).disabled = true); buildLocalPlayer(); respawn(); }
 $('cont').onclick = onContinue;
 $('m-light').onclick = () => setMod('light', !me.mods.light);
 $('m-freeze').onclick = () => setMod('freeze', !me.mods.freeze);
@@ -1845,6 +1979,7 @@ try { const ok = localStorage.getItem('pawtag-owner'); if (ok) { $('owner').valu
 $('solo').onclick = () => { readMenu(); startSolo(); };
 $('host').onclick = () => { readMenu(); startHost(); };
 $('join').onclick = () => { readMenu(); startJoin(); };
+$('pub').onclick = () => { readMenu(); joinPublic(1); };
 $('desk').onclick = () => { initAudio(); deskMode = true; $('menu').style.display = 'none'; $('cross').style.display = 'block'; renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); };
 async function enterVR(fromGesture = true) {
   initAudio();
@@ -1857,7 +1992,7 @@ async function enterVR(fromGesture = true) {
     session.addEventListener('selectstart', () => AC?.resume());
     deskMode = false; camera.rotation.set(0, 0, 0); $('menu').style.display = 'none';
     if (!lPaw) buildLocalPlayer();
-    setTimeout(() => { respawn(); if (!gameStarted) openVrMenu(); if (winOpen && !winPanel) openWinPanel(); }, 400);
+    setTimeout(() => { respawn(); if (!gameStarted && level?.kind !== 'lobby') openVrMenu(); if (winOpen && !winPanel) openWinPanel(); }, 400);
     session.addEventListener('end', () => { $('menu').style.display = 'grid'; setStatus('Left VR. Press Enter VR to go back in.'); });
   } catch (e) { setStatus('Could not start VR: ' + e.message); }
 }
@@ -1926,13 +2061,13 @@ function updateVrMenu(dt) {
     if (Math.abs(_lp.x) < b.w / 2 && Math.abs(_lp.y) < b.h / 2 && _lp.z < 0.07 && _lp.z > -0.06) { vrPressCd = vrMenuMode === 'owner' ? 0.3 : 0.45; playTap(paw.position, 0.3); for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 0.5, 40); b.fn(); return; }
   }
 }
-try { const saved = JSON.parse(localStorage.getItem('pawtag-lo') || '{}'); if (saved.name) $('name').value = saved.name; if (saved.fur) $('fur').value = saved.fur; } catch (e) {}
+try { const saved = JSON.parse(localStorage.getItem('pawtag-lo') || '{}'); if (saved.name) { $('name').value = saved.name; me.name = saved.name.slice(0, 12); } if (saved.fur) { $('fur').value = saved.fur; me.color = saved.fur; } } catch (e) {}
 ['name', 'fur'].forEach(id => $(id).addEventListener('change', () => { try { localStorage.setItem('pawtag-lo', JSON.stringify({ name: $('name').value, fur: $('fur').value })); } catch (e) {} }));
 document.addEventListener('keydown', e => { if (e.code === 'Escape' && deskMode) { deskMode = false; $('menu').style.display = 'grid'; $('cross').style.display = 'none'; } });
 // show a slowly orbiting preview behind the menu
 buildLevel(12345, -1); spawnMonsters(); applyEnv(); rig.position.set(0, 0, 2.5);
 // Installed store app (PWA): Meta treats the icon tap as the gesture, so go straight into VR and use the in-VR lobby.
-if (window.getDigitalGoodsService !== undefined) { me.color = $('fur').value; enterVR(false); }
+if (window.getDigitalGoodsService !== undefined) { enterVR(false); }
 }
 </script>
 </body>
