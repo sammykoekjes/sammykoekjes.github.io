@@ -604,6 +604,60 @@ function updateBundles(dt) {
   });
 }
 window.addEventListener('pointerdown', () => { if (buyArmed) onBuyTrigger(); }); // on PC a click counts as the trigger
+// ======================= MIRROR (lobby, in front of spawn) =======================
+// A real planar mirror: a second camera sits at your reflected eye and looks through the mirror frame.
+// Your own cat (normally invisible to you) is drawn on layer 5, which only the mirror camera sees.
+const MIRROR_LAYER = 5;
+const mirror = { rt: null, cam: null, plane: null, self: null, selfKey: '', active: false };
+function buildMirror(G) {
+  const W = 2.0, H = 2.5, C = new V3(0, 1.4, -0.6);
+  const grp = new THREE.Group(); grp.position.copy(C); G.add(grp);
+  const RB = ['#ff5e7e', '#ff9f43', '#ffd93d', '#6bdb6b', '#4fc3ff', '#7c6cff', '#d86cff'];
+  const frameM = new THREE.MeshLambertMaterial({ map: canvasTex(512, 64, (g, w, h) => { const s = w / 14; for (let i = 0; i < 14; i++) { g.fillStyle = RB[i % 7]; g.fillRect(i * s, 0, s, h); } }) });
+  for (const [x, y, w, h] of [[0, H / 2 + 0.08, W + 0.32, 0.16], [0, -H / 2 - 0.08, W + 0.32, 0.16], [-W / 2 - 0.08, 0, 0.16, H], [W / 2 + 0.08, 0, 0.16, H]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.12), frameM); b.position.set(x, y, 0); grp.add(b); }
+  const back = new THREE.Mesh(new THREE.BoxGeometry(W + 0.32, H + 0.32, 0.06), new THREE.MeshLambertMaterial({ color: 0xffffff })); back.position.z = -0.08; grp.add(back);
+  for (const sx of [-0.7, 0.7]) { const ft = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.25, 0.7), new THREE.MeshLambertMaterial({ color: 0x7c6cff })); ft.position.set(sx, -H / 2 - 0.2 - 0.02, 0); grp.add(ft); }
+  addBox(new V3(C.x - W / 2 - 0.2, 0, C.z - 0.35), new V3(C.x + W / 2 + 0.2, C.y + H / 2 + 0.2, C.z + 0.1));
+  mirror.rt = new THREE.WebGLRenderTarget(768, 960); mirror.rt.texture.colorSpace = THREE.SRGBColorSpace;
+  mirror.cam = new THREE.PerspectiveCamera(); mirror.cam.layers.enable(MIRROR_LAYER);
+  const mat = new THREE.MeshBasicMaterial({ map: mirror.rt.texture }); mat.map.wrapS = THREE.RepeatWrapping; mat.map.repeat.x = -1; mat.map.offset.x = 1; // mirror-image left/right
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat); glass.position.z = 0.005; grp.add(glass);
+  const shine = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.06, depthWrite: false })); shine.position.z = 0.01; grp.add(shine);
+  mirror.plane = { C: C.clone(), n: new V3(0, 0, 1), u: new V3(0, 1, 0), hw: W / 2, hh: H / 2, glass, shine, grp };
+}
+function mirrorSelf() {
+  const key = [me.color, me.name, myCos().join(','), prof.nt, me.owner, me.admin, me.uc].join('|');
+  if (mirror.self && mirror.selfKey === key) return mirror.self;
+  if (mirror.self) scene.remove(mirror.self.root);
+  const cos = myCos(), a = makeCatAvatar(me.color, me.name); dressCat(a, cos);
+  const st = tagStyle(cos), gold = me.owner && !me.uc, blue = me.admin && !me.owner && !me.uc;
+  a.root.remove(a.label); a.label = st ? nameSprite(me.name, gold, blue, st) : nameSprite((gold || blue ? '★ ' : '') + me.name, gold, blue); a.label.position.y = 0.34; a.label.visible = prof.nt; a.root.add(a.label);
+  a.root.traverse(o => o.layers.set(MIRROR_LAYER)); scene.add(a.root);
+  mirror.self = a; mirror.selfKey = key; return a;
+}
+const _me = new V3(), _mq = new THREE.Quaternion(), _mx = new V3(), _mz = new V3(), _mm = new THREE.Matrix4(), _mrel = new V3();
+function updateMirror() {
+  const P = mirror.plane; mirror.active = false;
+  if (!P || !inLobbyNow()) { if (mirror.self) mirror.self.root.visible = false; return; }
+  camera.getWorldPosition(_me); const side = _me.clone().sub(P.C).dot(P.n);
+  if (side < 0.05 || _me.distanceTo(P.C) > 12) { if (mirror.self) mirror.self.root.visible = false; return; }
+  mirror.active = true;
+  // my cat for the mirror: head where my head is, facing where I look
+  const a = mirrorSelf(); a.root.visible = me.state === 'alive'; camera.getWorldQuaternion(_mq);
+  const e = new THREE.Euler().setFromQuaternion(_mq, 'YXZ'); a.root.position.copy(_me); a.root.rotation.set(0, e.y, 0); a.head.rotation.x = clamp(e.x, -0.8, 0.8);
+  // reflected eye + off-axis frustum through the mirror rectangle
+  const Ep = _me.clone().addScaledVector(P.n, -2 * side), d = side, near = Math.max(0.05, d - 0.02), far = 60;
+  _mz.copy(P.n).negate(); _mx.crossVectors(P.u, _mz).normalize();
+  _mm.makeBasis(_mx, P.u, _mz); mirror.cam.position.copy(Ep); mirror.cam.quaternion.setFromRotationMatrix(_mm); mirror.cam.updateMatrixWorld();
+  _mrel.copy(P.C).sub(Ep); const cx = _mrel.dot(_mx), cy = _mrel.dot(P.u), k = near / d;
+  mirror.cam.projectionMatrix.makePerspective((cx - P.hw) * k, (cx + P.hw) * k, (cy + P.hh) * k, (cy - P.hh) * k, near, far);
+  mirror.cam.projectionMatrixInverse.copy(mirror.cam.projectionMatrix).invert();
+  // render it (the mirror glass hides itself while it is being drawn)
+  const xrOn = renderer.xr.enabled, oldRT = renderer.getRenderTarget(); P.glass.visible = P.shine.visible = false; const camKids = camera.children.map(o => [o, o.visible]); for (const [o] of camKids) o.visible = false;
+  renderer.xr.enabled = false; renderer.setRenderTarget(mirror.rt); renderer.clear(); renderer.render(scene, mirror.cam); renderer.setRenderTarget(oldRT); renderer.xr.enabled = xrOn;
+  P.glass.visible = P.shine.visible = true; for (const [o, v] of camKids) o.visible = v;
+}
+const inLobbyNow = () => level?.kind === 'lobby';
 function buildLobby(seed) {
   const G = new THREE.Group(); scene.add(G);
   const R = 14;
@@ -659,8 +713,8 @@ function buildLobby(seed) {
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd34d, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); glow.scale.set(1.6, 1.6, 1); glow.position.copy(crown.position); G.add(glow);
   const throne = new THREE.Group(); const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 0.7), new THREE.MeshLambertMaterial({ color: 0xc0182c })); seat.position.y = 0.22; throne.add(seat); const tb = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.5, 0.8), gold); tb.position.set(-0.35, 0.75, 0); throne.add(tb); throne.position.set(OX - OD + 0.5, 0, 0.75); G.add(throne);
   const welcome = textPlane('WELCOME, OWNER', 1.4, 0.25, '#5a3a00', 'bold 80px sans-serif'); welcome.position.set(OX - OD + 0.12, 1.9, 0); welcome.rotation.y = Math.PI / 2; G.add(welcome);
-  buildComputer(G); buildShop(G); buildBundles(G);
-  L.dispose = () => { term.obj = null; shopObj = null; bundleObj = null; };
+  buildComputer(G); buildShop(G); buildBundles(G); buildMirror(G);
+  L.dispose = () => { term.obj = null; shopObj = null; bundleObj = null; mirror.plane = null; if (mirror.self) { scene.remove(mirror.self.root); mirror.self = null; mirror.selfKey = ''; } };
   let t = 0, gateUp = 0, crownCd = 0;
   L.update = dt => {
     t += dt; updateComputer(dt); updateShop(dt); updateBundles(dt);
@@ -2791,6 +2845,7 @@ function tick() {
   if (level.kind === 'shaft') md = Math.min(md, Math.max(0, _c.y - level.water) * 1.6 + 2);
   const dread = clamp(1 - (md - 2) / 12, 0, 1); music?.setDread(dread);
   heartT -= dt; if (dread > 0.15 && heartT <= 0 && me.state === 'alive') { heartT = lerp(1.1, 0.42, dread); playHeart(0.25 + dread * 0.5); }
+  updateMirror();
   renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(tick);
