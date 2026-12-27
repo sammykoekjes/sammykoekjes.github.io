@@ -275,7 +275,7 @@ function buildLevel(seed, idx = 0) {
 const term = { mode: 'ROOM', input: '', ch: 0, rgb: [9, 5, 2], msg: '', obj: null };
 function hexToLv(hex) { const c = new THREE.Color(hex); return [c.r, c.g, c.b].map(v => Math.round(v * 9)); }
 function lvToHex(lv) { return '#' + lv.map(v => Math.round(v / 9 * 255).toString(16).padStart(2, '0')).join(''); }
-function setPawColor(hex) { me.color = hex; for (const p of [lPaw, rPaw]) p?.traverse(o => { if (o.material?.map === furTex) o.material.color.set(hex); }); }
+function setPawColor(hex) { me.color = hex; for (const p of [lPaw, rPaw]) p?.traverse(o => { if (o.material?.map === furTex) { o.material.color.set(hex); o.material.emissive?.set(0x000000); } }); }
 function saveProfile() { try { localStorage.setItem('pawtag-lo', JSON.stringify({ name: me.name, fur: me.color })); } catch (e) {} $('name').value = me.name; }
 function buildComputer(G) {
   const RB = ['#ff5e7e', '#ff9f43', '#ffd93d', '#6bdb6b', '#4fc3ff', '#7c6cff', '#d86cff'];
@@ -403,14 +403,20 @@ const COSMETICS = [
   { id: 'chain', name: 'Gold Chain', slot: 'neck', price: 600 },
   { id: 'cape', name: 'Red Cape', slot: 'back', price: 600 },
   { id: 'crown', name: 'Owner Crown', slot: 'head', owner: true, hidden: true },
+  { id: 'angelhalo', name: 'Angel Halo', slot: 'head', bundle: 'angel', hidden: true },
+  { id: 'wings', name: 'Angel Wings', slot: 'back', bundle: 'angel', hidden: true },
+  { id: 'angeltag', name: 'Angel Name Tag', slot: 'tag', bundle: 'angel', hidden: true },
+  { id: 'angelfur', name: 'Angel Fur', slot: 'fur', bundle: 'angel', hidden: true },
+  { id: 'pixel', name: 'Pixel Glasses', slot: 'face', bundle: 'og', hidden: true },
+  { id: 'ogtag', name: 'OG Name Tag', slot: 'tag', bundle: 'og', hidden: true },
 ];
 const COS = Object.fromEntries(COSMETICS.map(c => [c.id, c]));
 const store = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
-const prof = { coins: store('pawed-coins', 0), owned: store('pawed-owned', []), equip: store('pawed-equip', {}), nt: store('pawed-nt', true) };
+const prof = { coins: store('pawed-coins', 0), owned: store('pawed-owned', []), equip: store('pawed-equip', {}), nt: store('pawed-nt', true), bundles: store('pawed-bundles', []) };
 function addCoins(n) { prof.coins += n; keep('pawed-coins', prof.coins); shopRefresh(); }
-function myCos() { if (me.uc) return []; return Object.values(prof.equip).filter(id => COS[id] && (!COS[id].staff || isStaff()) && (!COS[id].owner || me.owner)); }
-function cosChanged() { keep('pawed-equip', prof.equip); keep('pawed-nt', prof.nt); if (net.mode === 'client') sendProfile(); shopRefresh(); }
+function myCos() { if (me.uc) return []; return Object.values(prof.equip).filter(id => COS[id] && (!COS[id].staff || isStaff()) && (!COS[id].owner || me.owner) && (!COS[id].bundle || me.owner || prof.bundles.includes(COS[id].bundle))); }
+function cosChanged() { keep('pawed-equip', prof.equip); keep('pawed-nt', prof.nt); if (net.mode === 'client') sendProfile(); shopRefresh(); bundleRefresh?.(); if (myCos().includes('angelfur')) { angelize(lPaw); angelize(rPaw); } else setPawColor(me.color); }
 function shopPress(id) {
   if (id === 'nametag') { prof.nt = !prof.nt; showMsg(prof.nt ? 'NAME TAG ON' : 'NAME TAG OFF', 1.5, '#ffd93d'); return cosChanged(); }
   const c = COS[id]; if (!c) return;
@@ -444,9 +450,14 @@ function makeCosmetic(id) {
   else if (id === 'mask') { const m = add(new THREE.SphereGeometry(0.15, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xf2efe6, side: THREE.DoubleSide }), 0, 0, -0.04); m.rotation.x = -Math.PI / 2; m.scale.set(0.95, 1.0, 1.1); for (const sd of [-1, 1]) add(new THREE.SphereGeometry(0.03, 8, 6), lam(0x050505), sd * 0.055, 0.02, -0.19); for (let i = 0; i < 4; i++) add(new THREE.SphereGeometry(0.01, 6, 4), lam(0xb0142a), -0.03 + i * 0.02, -0.07 + (i % 2) * 0.01, -0.18); }
   else if (id === 'monocle') { const gold = new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0x7a5200 }); add(new THREE.TorusGeometry(0.04, 0.007, 6, 18), gold, 0.06, 0.02, -0.165); add(new THREE.CircleGeometry(0.038, 18), new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.35 }), 0.06, 0.02, -0.166).rotation.y = Math.PI; }
   else if (id === 'crown') { const gold = new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0xb07800, emissiveIntensity: 0.55 }); const band = add(new THREE.CylinderGeometry(0.12, 0.11, 0.07, 20, 1, true), gold, 0, 0.15, 0); band.material.side = THREE.DoubleSide; for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; add(new THREE.ConeGeometry(0.025, 0.08, 8), gold, Math.cos(a) * 0.11, 0.22, Math.sin(a) * 0.11); add(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshBasicMaterial({ color: ['#ff5e7e', '#4fc3ff', '#6bdb6b'][i % 3] }), Math.cos(a) * 0.118, 0.15, Math.sin(a) * 0.118); } }
+  else if (id === 'pixel') { const b = new THREE.MeshLambertMaterial({ color: 0x050505 }), px = 0.026; const pat = ['1111111.1111111', '1222111.1222111', '.11111...11111.', '..111.....111..']; pat.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '.') return; const m = add(new THREE.BoxGeometry(px, px, 0.012), ch === '2' ? new THREE.MeshBasicMaterial({ color: 0xffffff }) : b, (c - 7) * px, 0.05 - r * px, -0.165); })); }
+  else if (id === 'angelhalo') { const gold = new THREE.MeshBasicMaterial({ color: 0xffc928 }); add(new THREE.TorusGeometry(0.13, 0.024, 10, 36), gold, 0, 0.3, 0).rotation.x = Math.PI / 2; add(new THREE.TorusGeometry(0.13, 0.006, 6, 36), new THREE.MeshBasicMaterial({ color: 0xffffff }), 0, 0.31, 0).rotation.x = Math.PI / 2; for (const [w, o] of [[0.6, 0.7], [0.9, 0.35]]) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff2c0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: o })); s.position.y = 0.3; s.scale.set(w, w * 0.45, 1); g.add(s); } }
+  else if (id === 'wings') { const fm = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xfff0d0, emissiveIntensity: 0.25 }), fm2 = new THREE.MeshLambertMaterial({ color: 0xffe08a, emissive: 0x8a6a10, emissiveIntensity: 0.4 }); for (const sd of [-1, 1]) { const wing = new THREE.Group(); wing.position.set(sd * 0.07, -0.22, 0.13); wing.scale.setScalar(1.35); for (let f = 0; f < 6; f++) { const fe = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), f % 2 ? fm2 : fm); fe.scale.set(0.5 + f * 0.06, 2.6 - f * 0.25, 0.25); fe.position.set(sd * (0.06 + f * 0.045), 0.06 - f * 0.035, 0.02 * f); fe.rotation.z = sd * (0.5 + f * 0.18); wing.add(fe); } wing.rotation.y = sd * 0.5; const base = wing.rotation.y; wing.onBeforeRender = () => { wing.rotation.y = base + Math.sin(performance.now() / 380) * 0.18 * sd; }; wing.children.forEach(c => c.onBeforeRender = () => { wing.rotation.y = base + Math.sin(performance.now() / 380) * 0.18 * sd; }); g.add(wing); } }
+  else if (id === 'angelfur' || id === 'angeltag' || id === 'ogtag') { /* not a model: changes the fur colour or the name tag */ }
   return g;
 }
-function dressCat(a, cos) { for (const id of cos || []) { if (!COS[id]) continue; const m = makeCosmetic(id); (COS[id].slot === 'neck' || COS[id].slot === 'back' ? a.root : a.head).add(m); } }
+function angelize(obj) { obj?.traverse(o => { if (o.material?.map === furTex) { o.material.color.set('#fffaf2'); if (o.material.emissive) { o.material.emissive.set('#ffe2a0'); o.material.emissiveIntensity = 0.28; } } }); }
+function dressCat(a, cos) { if ((cos || []).includes('angelfur')) { angelize(a.root); angelize(a.lp); angelize(a.rp); } for (const id of cos || []) { if (!COS[id] || COS[id].slot === 'tag' || COS[id].slot === 'fur') continue; const m = makeCosmetic(id); (COS[id].slot === 'neck' || COS[id].slot === 'back' ? a.root : a.head).add(m); } }
 // ---- the shop: a U-shaped store on the right side of the lobby ----
 function shopSlots() {
   const s = [];
@@ -500,6 +511,99 @@ function updateShop(dt) {
     o.inside[pi] = hit;
   });
 }
+// ======================= BUNDLES (real money, Meta in-app purchases) =======================
+// Create these two add-ons (durable) in the Meta dashboard with EXACTLY these SKUs:
+const BUNDLES = [
+  { id: 'angel', sku: 'bundle_angel', name: 'ANGEL', items: ['angelhalo', 'angeltag', 'wings', 'angelfur'], color: '#fff6e0', desc: 'halo · wings · angel name tag · angel fur' },
+  { id: 'og', sku: 'bundle_og', name: 'OG', items: ['pixel', 'ogtag'], color: '#ffd93d', desc: 'pixel glasses · OG next to your name' },
+];
+const BUNDLE_OF = {}; for (const b of BUNDLES) for (const i of b.items) BUNDLE_OF[i] = b.id;
+const bundlePrice = { angel: '€2.99', og: '€2.99' };
+let dgService = null, dgTried = false;
+async function getDG() {
+  if (dgService || dgTried) return dgService; dgTried = true;
+  if (!('getDigitalGoodsService' in window)) return null;
+  try { dgService = await window.getDigitalGoodsService('https://quest.meta.com/billing'); } catch (e) { dgService = null; }
+  return dgService;
+}
+const ownsBundle = id => me.owner || prof.bundles.includes(id);
+function unlockBundle(id, quiet) {
+  if (!prof.bundles.includes(id)) { prof.bundles.push(id); keep('pawed-bundles', prof.bundles); }
+  const b = BUNDLES.find(x => x.id === id); if (!quiet && b) { wearBundle(b, true); showMsg('THANK YOU!\n' + b.name + ' BUNDLE UNLOCKED', 3, '#ffd93d'); }
+  bundleRefresh();
+}
+function wearBundle(b, on) { for (const i of b.items) { const sl = COS[i].slot; if (on) prof.equip[sl] = i; else if (prof.equip[sl] === i) delete prof.equip[sl]; } cosChanged(); bundleRefresh(); }
+const bundleWorn = b => b.items.every(i => prof.equip[COS[i].slot] === i);
+// buying needs a trigger pull (Meta's payment window must be opened by a real button press)
+let buyArmed = null;
+function armBuy(b) {
+  if (ownsBundle(b.id)) { wearBundle(b, !bundleWorn(b)); showMsg(bundleWorn(b) ? 'WEARING ' + b.name : 'TOOK OFF ' + b.name, 1.5, '#ffd93d'); return; }
+  buyArmed = { b, until: performance.now() + 6000 }; bundleRefresh();
+  showMsg('PULL YOUR TRIGGER\nTO BUY ' + b.name + ' (' + bundlePrice[b.id] + ')', 4, '#ffd93d');
+  const s = renderer.xr.getSession?.(); if (s) s.addEventListener('select', onBuyTrigger, { once: true });
+}
+function onBuyTrigger() { if (buyArmed && performance.now() < buyArmed.until) { const b = buyArmed.b; buyArmed = null; buyBundle(b); } else buyArmed = null; bundleRefresh(); }
+async function buyBundle(b) {
+  const svc = await getDG();
+  if (!svc || !window.PaymentRequest) { showMsg('BUNDLES CAN ONLY BE BOUGHT\nIN THE PAWED APP ON QUEST', 3, '#ff8a7d'); return; }
+  try {
+    const req = new PaymentRequest([{ supportedMethods: 'https://quest.meta.com/billing', data: { sku: b.sku } }], { total: { label: 'Total', amount: { currency: 'USD', value: '0' } } });
+    const res = await req.show(); const token = res.details?.purchaseToken;
+    await res.complete(token ? 'success' : 'fail');
+    if (token) unlockBundle(b.id); else showMsg('PURCHASE DID NOT GO THROUGH', 2.5, '#ff8a7d');
+  } catch (e) { console.warn('purchase', e); showMsg('PURCHASE CANCELLED', 2, '#ff8a7d'); }
+}
+// on start: real prices + restore bundles bought before (also on a new headset)
+(async () => {
+  const svc = await getDG(); if (!svc) return;
+  try { const det = await svc.getDetails(BUNDLES.map(b => b.sku)); for (const d of det || []) { const b = BUNDLES.find(x => x.sku === d.itemId); if (b && d.price) bundlePrice[b.id] = new Intl.NumberFormat(undefined, { style: 'currency', currency: d.price.currency }).format(+d.price.value); } } catch (e) {}
+  try { const bought = await svc.listPurchases(); for (const p of bought || []) { const b = BUNDLES.find(x => x.sku === p.itemId); if (b) unlockBundle(b.id, true); } } catch (e) {}
+  bundleRefresh();
+})();
+// ---- the bundle booth in the lobby (front left, gold) ----
+let bundleObj = null;
+function buildBundles(G) {
+  const grp = new THREE.Group(); grp.position.set(-6.8, 0, -6.4); grp.rotation.y = Math.atan2(6.8, 6.4); G.add(grp); grp.updateMatrixWorld(true);
+  const gold = new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0x8a5a00, emissiveIntensity: 0.45 }), white = new THREE.MeshLambertMaterial({ color: 0xfffaf0 });
+  const plat = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.7, 0.12, 40, 1, false, -Math.PI / 2, Math.PI), white); plat.position.set(0, 0.06, 0); grp.add(plat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(5.4, 3.2, 0.15), new THREE.MeshLambertMaterial({ map: canvasTex(512, 256, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#1c1050'); gr.addColorStop(1, '#5a2a8a'); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let i = 0; i < 90; i++) { g.fillStyle = Math.random() < 0.3 ? 'rgba(255,207,58,0.95)' : 'rgba(255,255,255,0.8)'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 0.8 + Math.random() * 2.2, 0, 7); g.fill(); } }) })); back.position.set(0, 1.6, -0.3); grp.add(back);
+  { const mn = new V3(1e9, 0, 1e9), mx = new V3(-1e9, 3.2, -1e9); for (const [x, z] of [[-2.7, -0.4], [2.7, -0.4], [-2.7, -0.2], [2.7, -0.2]]) { const w = new V3(x, 0, z).applyMatrix4(grp.matrixWorld); mn.min(w); mx.max(w); } mn.y = 0; addBox(mn, mx); }
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.12, 0.2), gold); trim.position.set(0, 3.22, -0.3); grp.add(trim);
+  const sign = textPlane('BUNDLES', 2.6, 0.55, '#ffcf3a', 'bold 130px sans-serif'); sign.position.set(0, 2.75, -0.21); grp.add(sign);
+  const displays = [];
+  BUNDLES.forEach((b, i) => {
+    const x = i ? 1.25 : -1.25, sub = new THREE.Group(); sub.position.set(x, 0, 0.4); grp.add(sub); sub.updateMatrixWorld(true);
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.5, 0.75, 32), white); ped.position.y = 0.375; sub.add(ped);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.03, 8, 32), gold); ring.rotation.x = Math.PI / 2; ring.position.y = 0.75; sub.add(ring);
+    { const mn = new V3(1e9, 0, 1e9), mx = new V3(-1e9, 0.75, -1e9); for (const [px, pz] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) { const w = new V3(px, 0, pz).applyMatrix4(sub.matrixWorld); mn.min(w); mx.max(w); } mn.y = 0; addBox(mn, mx); }
+    const cat = makeCatAvatar(b.id === 'angel' ? '#ffffff' : '#e08a3c', b.name); cat.root.remove(cat.label); dressCat(cat, b.items); cat.root.position.set(0, 1.35, 0); cat.root.scale.setScalar(1.6); sub.add(cat.root);
+    const tag = nameSprite('YOUR NAME', false, false, b.id === 'angel' ? 'angel' : 'og'); tag.position.set(0, 2.05, 0); tag.scale.multiplyScalar(1.4); sub.add(tag);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: b.id === 'angel' ? 0xfff2c0 : 0xffd93d, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.5 })); glow.position.set(0, 1.25, -0.1); glow.scale.set(1.8, 1.8, 1); sub.add(glow);
+    displays.push({ b, sub, cat, label: null, dip: 0 });
+  });
+  bundleObj = { grp, displays, inside: [null, null], cd: 0 }; bundleRefresh(); return bundleObj;
+}
+function bundleRefresh() {
+  const o = bundleObj; if (!o) return;
+  for (const d of o.displays) {
+    const owned = ownsBundle(d.b.id), worn = bundleWorn(d.b), armed = buyArmed?.b === d.b;
+    const txt = d.b.name + ' BUNDLE\n' + (armed ? 'PULL TRIGGER TO BUY' : owned ? (worn ? 'WEARING (TAKE OFF)' : 'OWNED · WEAR IT') : 'BUY  ' + bundlePrice[d.b.id]) + '\n' + d.b.desc;
+    if (d.label) { d.sub.remove(d.label); disposeUi(d.label); }
+    d.label = textPlane(txt, 0.9, 0.3, '#ffffff', 'bold 38px sans-serif', armed ? '#c25b00' : owned ? (worn ? '#1b5e20' : '#1565c0') : '#b0142a'); d.label.position.set(0, 0.9, 0.52); d.label.rotation.x = -0.55; d.sub.add(d.label);
+  }
+}
+const _bp = new V3();
+function updateBundles(dt) {
+  const o = bundleObj; if (!o || !lPaw) return; o.cd -= dt;
+  for (const d of o.displays) d.cat.root.rotation.y += dt * 0.6;
+  if (buyArmed && performance.now() > buyArmed.until) { buyArmed = null; bundleRefresh(); }
+  [lPaw, rPaw].forEach((paw, pi) => {
+    let hit = null; for (const d of o.displays) { _bp.copy(paw.position); d.sub.worldToLocal(_bp); if (Math.abs(_bp.x) < 0.45 && Math.abs(_bp.y - 0.9) < 0.18 && _bp.z > 0.35 && _bp.z < 0.75) { hit = d; break; } }
+    if (hit && hit !== o.inside[pi] && o.cd <= 0) { o.cd = 0.6; playTap(paw.position, 0.3); const h = hands[pi ? 'right' : 'left']; if (h) pulse(h, 0.4, 30); armBuy(hit.b); }
+    o.inside[pi] = hit;
+  });
+}
+window.addEventListener('pointerdown', () => { if (buyArmed) onBuyTrigger(); }); // on PC a click counts as the trigger
 function buildLobby(seed) {
   const G = new THREE.Group(); scene.add(G);
   const R = 14;
@@ -555,11 +659,11 @@ function buildLobby(seed) {
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd34d, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); glow.scale.set(1.6, 1.6, 1); glow.position.copy(crown.position); G.add(glow);
   const throne = new THREE.Group(); const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 0.7), new THREE.MeshLambertMaterial({ color: 0xc0182c })); seat.position.y = 0.22; throne.add(seat); const tb = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.5, 0.8), gold); tb.position.set(-0.35, 0.75, 0); throne.add(tb); throne.position.set(OX - OD + 0.5, 0, 0.75); G.add(throne);
   const welcome = textPlane('WELCOME, OWNER', 1.4, 0.25, '#5a3a00', 'bold 80px sans-serif'); welcome.position.set(OX - OD + 0.12, 1.9, 0); welcome.rotation.y = Math.PI / 2; G.add(welcome);
-  buildComputer(G); buildShop(G);
-  L.dispose = () => { term.obj = null; shopObj = null; };
+  buildComputer(G); buildShop(G); buildBundles(G);
+  L.dispose = () => { term.obj = null; shopObj = null; bundleObj = null; };
   let t = 0, gateUp = 0, crownCd = 0;
   L.update = dt => {
-    t += dt; updateComputer(dt); updateShop(dt);
+    t += dt; updateComputer(dt); updateShop(dt); updateBundles(dt);
     for (const m of toys) { m.position.y = m.userData.y + Math.sin(t * m.userData.sp * 2 + m.userData.ph) * 0.25; m.rotation.y += dt * m.userData.sp; m.rotation.x += dt * m.userData.sp * 0.5; }
     crown.rotation.y += dt * 0.8; crown.position.y = 1.25 + Math.sin(t * 2) * 0.05;
     crownCd -= dt; if (me.owner && lPaw && crownCd <= 0 && (lPaw.position.distanceTo(crown.position) < 0.32 || rPaw.position.distanceTo(crown.position) < 0.32)) { crownCd = 1.5; if (prof.equip.head === 'crown') { delete prof.equip.head; showMsg('CROWN OFF', 1.5, '#f2c14e'); } else { prof.equip.head = 'crown'; showMsg('YOU ARE WEARING\nTHE OWNER CROWN', 2, '#f2c14e'); } playClunk(crown.position); cosChanged(); }
@@ -1275,7 +1379,26 @@ function makePaw(hex) {
     const cl = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.028, 6), M.claw); cl.rotation.x = -Math.PI / 2 - 0.4; cl.position.set(Math.sin(a) * 0.04, -0.018, -0.07); g.add(cl); }
   return g;
 }
-function nameSprite(text, gold, blue) { const t = canvasTex(256, 64, (g, w, h) => { g.font = (gold || blue ? 'bold ' : '') + '36px Special Elite, monospace'; g.textAlign = 'center'; g.fillStyle = gold ? 'rgba(40,28,0,0.7)' : blue ? 'rgba(0,16,48,0.7)' : 'rgba(0,0,0,0.5)'; g.fillRect(0, 8, w, 48); if (blue && !gold) { g.shadowColor = '#3fa9ff'; g.shadowBlur = 14; const gr = g.createLinearGradient(0, 16, 0, 52); gr.addColorStop(0, '#d8f0ff'); gr.addColorStop(0.5, '#4fb6ff'); gr.addColorStop(1, '#1565c0'); g.fillStyle = gr; } else if (gold) { g.shadowColor = '#ffcc33'; g.shadowBlur = 14; const gr = g.createLinearGradient(0, 16, 0, 52); gr.addColorStop(0, '#fff3b0'); gr.addColorStop(0.5, '#f2c14e'); gr.addColorStop(1, '#b8860b'); g.fillStyle = gr; } else g.fillStyle = '#fff'; g.fillText(text, w / 2, 44); }); const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true })); s.scale.set(0.5, 0.125, 1); return s; }
+function nameSprite(text, gold, blue, style) {
+  if (style === 'og' || style === 'angel') return fancyName(text, gold, blue, style);
+  const t = canvasTex(256, 64, (g, w, h) => { g.font = (gold || blue ? 'bold ' : '') + '36px Special Elite, monospace'; g.textAlign = 'center'; g.fillStyle = gold ? 'rgba(40,28,0,0.7)' : blue ? 'rgba(0,16,48,0.7)' : 'rgba(0,0,0,0.5)'; g.fillRect(0, 8, w, 48); if (blue && !gold) { g.shadowColor = '#3fa9ff'; g.shadowBlur = 14; const gr = g.createLinearGradient(0, 16, 0, 52); gr.addColorStop(0, '#d8f0ff'); gr.addColorStop(0.5, '#4fb6ff'); gr.addColorStop(1, '#1565c0'); g.fillStyle = gr; } else if (gold) { g.shadowColor = '#ffcc33'; g.shadowBlur = 14; const gr = g.createLinearGradient(0, 16, 0, 52); gr.addColorStop(0, '#fff3b0'); gr.addColorStop(0.5, '#f2c14e'); gr.addColorStop(1, '#b8860b'); g.fillStyle = gr; } else g.fillStyle = '#fff'; g.fillText(text, w / 2, 44); }); const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true })); s.scale.set(0.5, 0.125, 1); return s; }
+function fancyName(text, gold, blue, style) {
+  const t = canvasTex(384, 80, (g, w, h) => {
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (style === 'angel') {
+      const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, 'rgba(255,250,235,0)'); gr.addColorStop(0.2, 'rgba(255,250,235,0.85)'); gr.addColorStop(0.8, 'rgba(255,250,235,0.85)'); gr.addColorStop(1, 'rgba(255,250,235,0)'); g.fillStyle = gr; g.fillRect(0, 14, w, 52);
+      for (const sd of [-1, 1]) for (let f = 0; f < 4; f++) { g.fillStyle = `rgba(255,${235 - f * 10},${190 - f * 20},0.95)`; g.beginPath(); g.ellipse(w / 2 + sd * (118 + f * 13), 40 - f * 3, 7, 18 - f * 2, sd * (0.6 + f * 0.25), 0, 7); g.fill(); }
+      g.shadowColor = '#ffd77a'; g.shadowBlur = 16; g.font = 'bold 36px Special Elite, monospace'; g.fillStyle = gold ? '#d49a00' : blue ? '#2b7bd6' : '#a07400'; g.fillText((gold || blue ? '★ ' : '') + text, w / 2, 42, 210);
+    } else {
+      g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 14, w, 52); g.font = (gold || blue ? 'bold ' : '') + '36px Special Elite, monospace';
+      const label = (gold || blue ? '★ ' : '') + text, tw = Math.min(250, g.measureText(label).width), x0 = w / 2 - (tw + 70) / 2;
+      g.fillStyle = gold ? '#f2c14e' : blue ? '#4fb6ff' : '#ffffff'; g.textAlign = 'left'; g.fillText(label, x0, 42, 250);
+      g.fillStyle = '#ffd93d'; g.fillRect(x0 + tw + 10, 22, 58, 38); g.fillStyle = '#111'; g.font = 'bold 30px monospace'; g.textAlign = 'center'; g.fillText('OG', x0 + tw + 39, 42);
+    }
+  });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true })); s.scale.set(0.75, 0.156, 1); return s;
+}
+const tagStyle = cos => (cos || []).includes('angeltag') ? 'angel' : (cos || []).includes('ogtag') ? 'og' : null;
 function makeCatAvatar(hex, name) {
   const root = new THREE.Group(), head = new THREE.Group(), body = new THREE.Group(), fm = furMat(hex);
   root.add(head, body);
@@ -1585,6 +1708,7 @@ function buildLocalPlayer() {
   const c = document.createElement('canvas'); c.width = 256; c.height = 150; wristCtx = c.getContext('2d'); wristTex = new THREE.CanvasTexture(c); wristTex.colorSpace = THREE.SRGBColorSpace;
   if (arrow) scene.remove(arrow); arrow = new THREE.Group(); const ah = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.05, 10), new THREE.MeshBasicMaterial({ color: 0x7dff8a })); ah.rotation.x = -Math.PI / 2; arrow.add(ah); scene.add(arrow);
   wrist = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.076), new THREE.MeshBasicMaterial({ map: wristTex, transparent: true })); wrist.position.set(0, 0.05, 0.08); wrist.rotation.x = -Math.PI / 2 + 0.6; lPaw.add(wrist);
+  if (typeof myCos === 'function' && myCos().includes('angelfur')) { angelize(lPaw); angelize(rPaw); }
   if (level?.kind === 'lobby') me.flash = false; flashlight.visible = me.flash; me.lens.material.color.set(me.flash ? 0xfff6d8 : 0x333333); applyEnv();
 }
 let lastWrist = '';
@@ -1862,7 +1986,7 @@ function tpToPoint(t) {
   showMsg('THE OWNER BROUGHT YOU HERE', 2, '#f2c14e');
 }
 // who can be kicked: never the host (the room lives on their headset) or the owner; admins can't kick admins
-function cleanCos(list, p) { return (Array.isArray(list) ? list : []).filter(id => COS[id] && (!COS[id].staff || p.gold || p.admin) && (!COS[id].owner || p.gold)).slice(0, 4); }
+function cleanCos(list, p) { return (Array.isArray(list) ? list : []).filter(id => COS[id] && (!COS[id].staff || p.gold || p.admin) && (!COS[id].owner || p.gold)).slice(0, 6); }
 function canKick(id) { const p = players[id]; if (!p || id === 'H') return false; if (p.uc && !me.owner) return true; if (p.gold) return false; if (p.admin && !me.owner) return false; return true; }
 function tpTo(id) {
   const a = avatars[id]; if (!a) return; camera.getWorldPosition(_c);
@@ -2175,12 +2299,12 @@ function updateAvatars(dt) {
     if (id === net.myId) continue; const p = players[id]; if (!p.h) continue;
     const look = (p.color || '') + '|' + (p.name || '') + '|' + !!p.uc + '|' + (p.cos || []).join(',') + '|' + (p.nt !== false);
     if (avatars[id] && avatars[id].look !== look) removeAvatar(id); // name, colour or undercover changed: rebuild the cat
-    let a = avatars[id]; if (!a) { a = avatars[id] = makeCatAvatar(p.color || '#888', p.name || 'Cat'); a.look = look; dressCat(a, p.cos); a.label.visible = p.nt !== false; scene.add(a.root, a.lp, a.rp); a.root.position.fromArray(p.h); }
+    let a = avatars[id]; if (!a) { a = avatars[id] = makeCatAvatar(p.color || '#888', p.name || 'Cat'); a.look = look; dressCat(a, p.cos); if (tagStyle(p.cos)) { a.root.remove(a.label); a.label = nameSprite(p.name || 'Cat', false, false, tagStyle(p.cos)); a.label.position.y = 0.34; a.root.add(a.label); a.gold = a.admin = undefined; } a.label.visible = p.nt !== false; scene.add(a.root, a.lp, a.rp); a.root.position.fromArray(p.h); }
     const k = 1 - Math.pow(0.0001, dt);
     a.root.position.lerp(new V3().fromArray(p.h), k); a.head.quaternion.slerp(new THREE.Quaternion().fromArray(p.hq), k);
     const e = new THREE.Euler().setFromQuaternion(a.head.quaternion, 'YXZ'); a.body.rotation.y = angLerp(a.body.rotation.y, e.y, k * 0.5);
     a.tail.rotation.y = Math.sin(t * 2 + id.length) * 0.25;
-    const sg = !!p.gold && !p.uc, sa = !!p.admin && !p.uc; if (sg !== !!a.gold || sa !== !!a.admin) { a.gold = sg; a.admin = sa; a.root.remove(a.label); a.label = nameSprite((a.gold || a.admin ? '★ ' : '') + (p.name || 'Cat'), a.gold, a.admin); a.label.position.y = 0.34; a.label.visible = p.nt !== false; a.root.add(a.label); }
+    const sg = !!p.gold && !p.uc, sa = !!p.admin && !p.uc; if (sg !== !!a.gold || sa !== !!a.admin) { a.gold = sg; a.admin = sa; a.root.remove(a.label); a.label = tagStyle(p.cos) ? nameSprite(p.name || 'Cat', a.gold, a.admin, tagStyle(p.cos)) : nameSprite((a.gold || a.admin ? '★ ' : '') + (p.name || 'Cat'), a.gold, a.admin); a.label.position.y = 0.34; a.label.visible = p.nt !== false; a.root.add(a.label); }
     a.lp.position.lerp(new V3().fromArray(p.lh), k); a.rp.position.lerp(new V3().fromArray(p.rh), k);
     a.lp.quaternion.copy(a.head.quaternion); a.rp.quaternion.copy(a.head.quaternion);
     const vis = !p.ghost && !p.inv; a.root.visible = a.lp.visible = a.rp.visible = vis;
