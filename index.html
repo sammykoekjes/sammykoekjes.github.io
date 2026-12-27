@@ -391,13 +391,25 @@ const COSMETICS = [
   { id: 'phones', name: 'Headphones', slot: 'head', price: 600 },
   { id: 'shades', name: 'Sunglasses', slot: 'face', price: 600 },
   { id: 'bowtie', name: 'Bow Tie', slot: 'neck', price: 600 },
+  { id: 'cowboy', name: 'Cowboy Hat', slot: 'head', price: 600 },
+  { id: 'beanie', name: 'Beanie', slot: 'head', price: 600 },
+  { id: 'flowers', name: 'Flower Crown', slot: 'head', price: 600 },
+  { id: 'bunny', name: 'Bunny Ears', slot: 'head', price: 600 },
+  { id: 'pirate', name: 'Pirate Hat', slot: 'head', price: 600 },
+  { id: 'wizard', name: 'Wizard Hat', slot: 'head', price: 600 },
+  { id: 'chef', name: 'Chef Hat', slot: 'head', price: 600 },
+  { id: 'mask', name: 'Hockey Mask', slot: 'face', price: 600 },
+  { id: 'monocle', name: 'Monocle', slot: 'face', price: 600 },
+  { id: 'chain', name: 'Gold Chain', slot: 'neck', price: 600 },
+  { id: 'cape', name: 'Red Cape', slot: 'back', price: 600 },
+  { id: 'crown', name: 'Owner Crown', slot: 'head', owner: true, hidden: true },
 ];
 const COS = Object.fromEntries(COSMETICS.map(c => [c.id, c]));
 const store = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const prof = { coins: store('pawed-coins', 0), owned: store('pawed-owned', []), equip: store('pawed-equip', {}), nt: store('pawed-nt', true) };
 function addCoins(n) { prof.coins += n; keep('pawed-coins', prof.coins); shopRefresh(); }
-function myCos() { if (me.uc) return []; return Object.values(prof.equip).filter(id => COS[id] && (!COS[id].staff || isStaff())); }
+function myCos() { if (me.uc) return []; return Object.values(prof.equip).filter(id => COS[id] && (!COS[id].staff || isStaff()) && (!COS[id].owner || me.owner)); }
 function cosChanged() { keep('pawed-equip', prof.equip); keep('pawed-nt', prof.nt); if (net.mode === 'client') sendProfile(); shopRefresh(); }
 function shopPress(id) {
   if (id === 'nametag') { prof.nt = !prof.nt; showMsg(prof.nt ? 'NAME TAG ON' : 'NAME TAG OFF', 1.5, '#ffd93d'); return cosChanged(); }
@@ -420,26 +432,49 @@ function makeCosmetic(id) {
   else if (id === 'phones') { add(new THREE.TorusGeometry(0.16, 0.014, 8, 24, Math.PI), lam(0x222222), 0, 0.04, 0); for (const sd of [-1, 1]) { const cup = add(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 18), lam(0x1e88e5, 0x062040), sd * 0.16, 0.0, 0); cup.rotation.z = Math.PI / 2; } }
   else if (id === 'shades') { const b = lam(0x050505); for (const sd of [-1, 1]) { const l = add(new THREE.BoxGeometry(0.075, 0.04, 0.01), new THREE.MeshLambertMaterial({ color: 0x111111, emissive: 0x081830 }), sd * 0.055, 0.02, -0.162); } add(new THREE.BoxGeometry(0.2, 0.012, 0.01), b, 0, 0.035, -0.16); }
   else if (id === 'bowtie') { const r = lam(0xc0101c); for (const sd of [-1, 1]) { const w = add(new THREE.ConeGeometry(0.04, 0.07, 4), r, sd * 0.035, -0.17, -0.1); w.rotation.z = sd * Math.PI / 2; } add(new THREE.SphereGeometry(0.018, 8, 6), r, 0, -0.17, -0.11); }
+  else if (id === 'cowboy') { const m = lam(0x8b5a2b); const br = add(new THREE.CylinderGeometry(0.24, 0.24, 0.015, 24), m, 0, 0.12, 0); br.scale.z = 0.8; add(new THREE.CylinderGeometry(0.1, 0.12, 0.13, 20), m, 0, 0.19, 0); add(new THREE.CylinderGeometry(0.122, 0.122, 0.025, 20), lam(0x3a2412), 0, 0.14, 0); }
+  else if (id === 'beanie') { const b = add(new THREE.SphereGeometry(0.155, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x2e7dd1, map: furTex }), 0, 0.04, 0); b.scale.y = 1.05; add(new THREE.TorusGeometry(0.15, 0.025, 8, 24), lam(0x1d5aa0), 0, 0.045, 0).rotation.x = Math.PI / 2; add(new THREE.SphereGeometry(0.045, 12, 10), lam(0xffffff), 0, 0.21, 0); }
+  else if (id === 'flowers') { add(new THREE.TorusGeometry(0.14, 0.012, 6, 24), lam(0x3a8a2a), 0, 0.12, 0).rotation.x = Math.PI / 2; for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2; add(new THREE.SphereGeometry(0.03, 8, 6), lam(['#ff5e7e', '#ffd93d', '#d86cff', '#ffffff'][i % 4]), Math.cos(a) * 0.14, 0.13, Math.sin(a) * 0.14); } }
+  else if (id === 'bunny') { for (const sd of [-1, 1]) { const e = add(new THREE.CapsuleGeometry(0.035, 0.18, 4, 10), lam(0xfafafa), sd * 0.06, 0.26, 0.01); e.rotation.z = -sd * 0.18; const inn = add(new THREE.CapsuleGeometry(0.018, 0.13, 4, 8), lam(0xffb6c8), sd * 0.061, 0.26, -0.022); inn.rotation.z = -sd * 0.18; } }
+  else if (id === 'pirate') { const b = lam(0x141414); const h = add(new THREE.CylinderGeometry(0.2, 0.2, 0.09, 3), b, 0, 0.17, 0); h.rotation.y = Math.PI / 6; add(new THREE.CylinderGeometry(0.11, 0.13, 0.12, 18), b, 0, 0.2, 0); add(new THREE.SphereGeometry(0.025, 8, 6), lam(0xffffff), 0, 0.2, -0.13); }
+  else if (id === 'wizard') { const m = new THREE.MeshLambertMaterial({ map: canvasTex(64, 64, (c, w, h) => { c.fillStyle = '#3b1f7a'; c.fillRect(0, 0, w, h); c.fillStyle = '#ffd93d'; for (let i = 0; i < 12; i++) c.fillRect(Math.random() * w, Math.random() * h, 3, 3); }) }); add(new THREE.CylinderGeometry(0.21, 0.21, 0.015, 24), m, 0, 0.12, 0); const cn = add(new THREE.ConeGeometry(0.11, 0.34, 20), m, 0, 0.29, 0); cn.rotation.z = -0.2; }
+  else if (id === 'chef') { const w = lam(0xffffff); add(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 20), w, 0, 0.15, 0); for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; add(new THREE.SphereGeometry(0.07, 12, 10), w, Math.cos(a) * 0.06, 0.23, Math.sin(a) * 0.06); } add(new THREE.SphereGeometry(0.08, 12, 10), w, 0, 0.26, 0); }
+  else if (id === 'chain') { const r = add(new THREE.TorusGeometry(0.11, 0.015, 8, 24), new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0x7a5200 }), 0, -0.17, 0.0); r.rotation.x = Math.PI / 2 - 0.35; add(new THREE.CylinderGeometry(0.03, 0.03, 0.01, 6), new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0x7a5200 }), 0, -0.24, -0.11).rotation.x = Math.PI / 2; }
+  else if (id === 'cape') { const c = add(new THREE.PlaneGeometry(0.34, 0.5), new THREE.MeshLambertMaterial({ color: 0xb0142a, side: THREE.DoubleSide }), 0, -0.4, 0.2); c.rotation.x = 0.25; add(new THREE.TorusGeometry(0.09, 0.012, 6, 16), lam(0xffcf3a), 0, -0.16, 0.04).rotation.x = Math.PI / 2; }
+  else if (id === 'mask') { const m = add(new THREE.SphereGeometry(0.15, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xf2efe6, side: THREE.DoubleSide }), 0, 0, -0.04); m.rotation.x = -Math.PI / 2; m.scale.set(0.95, 1.0, 1.1); for (const sd of [-1, 1]) add(new THREE.SphereGeometry(0.03, 8, 6), lam(0x050505), sd * 0.055, 0.02, -0.19); for (let i = 0; i < 4; i++) add(new THREE.SphereGeometry(0.01, 6, 4), lam(0xb0142a), -0.03 + i * 0.02, -0.07 + (i % 2) * 0.01, -0.18); }
+  else if (id === 'monocle') { const gold = new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0x7a5200 }); add(new THREE.TorusGeometry(0.04, 0.007, 6, 18), gold, 0.06, 0.02, -0.165); add(new THREE.CircleGeometry(0.038, 18), new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.35 }), 0.06, 0.02, -0.166).rotation.y = Math.PI; }
+  else if (id === 'crown') { const gold = new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0xb07800, emissiveIntensity: 0.55 }); const band = add(new THREE.CylinderGeometry(0.12, 0.11, 0.07, 20, 1, true), gold, 0, 0.15, 0); band.material.side = THREE.DoubleSide; for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; add(new THREE.ConeGeometry(0.025, 0.08, 8), gold, Math.cos(a) * 0.11, 0.22, Math.sin(a) * 0.11); add(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshBasicMaterial({ color: ['#ff5e7e', '#4fc3ff', '#6bdb6b'][i % 3] }), Math.cos(a) * 0.118, 0.15, Math.sin(a) * 0.118); } }
   return g;
 }
-function dressCat(a, cos) { for (const id of cos || []) { if (!COS[id]) continue; const m = makeCosmetic(id); (COS[id].slot === 'neck' ? a.root : a.head).add(m); } }
-// ---- the shop stand in the lobby (right side) ----
+function dressCat(a, cos) { for (const id of cos || []) { if (!COS[id]) continue; const m = makeCosmetic(id); (COS[id].slot === 'neck' || COS[id].slot === 'back' ? a.root : a.head).add(m); } }
+// ---- the shop: a U-shaped store on the right side of the lobby ----
+function shopSlots() {
+  const s = [];
+  for (let i = 0; i < 9; i++) s.push({ x: 9.6, z: -2.4 + i * 0.6, f: [-1, 0] });     // front counter, facing the middle
+  for (let i = 0; i < 6; i++) s.push({ x: 6.0 + i * 0.6, z: -3.6, f: [0, 1] });      // left wing
+  for (let i = 0; i < 6; i++) s.push({ x: 6.0 + i * 0.6, z: 3.6, f: [0, -1] });      // right wing
+  return s;
+}
 function buildShop(G) {
   const RB = ['#ff5e7e', '#ff9f43', '#ffd93d', '#6bdb6b', '#4fc3ff', '#7c6cff', '#d86cff'];
-  const items = [...COSMETICS.map(c => c.id), 'nametag'], X = 6.3, Z0 = -2.6, DZ = 0.62, displays = [];
-  const counter = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.75, items.length * DZ + 0.3), new THREE.MeshLambertMaterial({ color: 0xffffff })); counter.position.set(X + 0.05, 0.375, Z0 + (items.length - 1) * DZ / 2); G.add(counter);
-  addBox(new V3(X - 0.2, 0, Z0 - 0.45), new V3(X + 0.3, 0.75, Z0 + (items.length - 1) * DZ + 0.45));
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.6, items.length * DZ + 0.6), new THREE.MeshLambertMaterial({ map: canvasTex(512, 128, (g, w, h) => { const s = w / 14; for (let i = 0; i < 14; i++) { g.fillStyle = RB[i % 7]; g.fillRect(i * s, 0, s, h); } }) })); back.position.set(X + 0.75, 1.3, Z0 + (items.length - 1) * DZ / 2); G.add(back);
-  const sign = textPlane('SHOP', 1.6, 0.45, '#ffffff', 'bold 120px sans-serif', '#d86cff'); sign.position.set(X + 0.69, 2.35, Z0 + (items.length - 1) * DZ / 2); sign.rotation.y = -Math.PI / 2; G.add(sign);
-  const coinBoard = { m: null }; const zc = Z0 + (items.length - 1) * DZ / 2;
+  const items = [...COSMETICS.filter(c => !c.hidden).map(c => c.id), 'nametag'], slots = shopSlots(), displays = [];
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(3.6, 48), new THREE.MeshLambertMaterial({ map: canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#ffe9a8'; g.fillRect(0, 0, w, h); for (let r = 120; r > 0; r -= 16) { g.strokeStyle = r % 32 ? '#ffb3d9' : '#c9b8ff'; g.lineWidth = 8; g.beginPath(); g.arc(w / 2, h / 2, r, 0, 7); g.stroke(); } }) })); rug.rotation.x = -Math.PI / 2; rug.position.set(7.6, 0.015, 0); G.add(rug);
+  const counterM = new THREE.MeshLambertMaterial({ color: 0xffffff });
   items.forEach((id, i) => {
-    const z = Z0 + i * DZ, ped = new THREE.Group(); ped.position.set(X + 0.08, 1.1, z); G.add(ped); const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.35, 16), new THREE.MeshLambertMaterial({ color: RB[i % 7] })); stand.position.set(X + 0.08, 0.92, z); G.add(stand);
+    const sl = slots[i]; if (!sl) return;
+    const grp = new THREE.Group(); grp.position.set(sl.x, 0, sl.z); grp.rotation.y = Math.atan2(sl.f[0], sl.f[1]); G.add(grp); grp.updateMatrixWorld(true);
+    const ctr = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.75, 0.5), counterM); ctr.position.set(0, 0.375, 0); grp.add(ctr);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.6, 0.1), new THREE.MeshLambertMaterial({ color: RB[i % 7] })); back.position.set(0, 1.3, -0.45); grp.add(back);
+    { const mn = new V3(1e9, 0, 1e9), mx = new V3(-1e9, 0, -1e9); for (const [x, z] of [[-0.3, -0.5], [0.3, -0.5], [-0.3, 0.25], [0.3, 0.25]]) { const w = new V3(x, 0, z).applyMatrix4(grp.matrixWorld); mn.min(w); mx.max(w); } mx.y = 0.75; addBox(mn, mx); }
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.35, 16), new THREE.MeshLambertMaterial({ color: RB[(i + 3) % 7] })); stand.position.set(0, 0.92, -0.08); grp.add(stand);
+    const ped = new THREE.Group(); ped.position.set(0, 1.1, -0.08); grp.add(ped);
     const model = id === 'nametag' ? nameSprite('★ YOUR NAME', false, false) : makeCosmetic(id);
-    if (id === 'nametag') { model.scale.set(0.5, 0.125, 1); model.position.y = 0.35; } else { model.scale.setScalar(1.9); model.position.y = id === 'scarf' || id === 'bowtie' ? 0.55 : id === 'shades' ? 0.25 : -0.05; }
+    if (id === 'nametag') { model.scale.set(0.5, 0.125, 1); model.position.y = 0.35; } else { model.scale.setScalar(1.9); const sl2 = COS[id].slot; model.position.y = sl2 === 'neck' ? 0.55 : sl2 === 'back' ? 0.5 : sl2 === 'face' ? 0.25 : -0.05; }
     ped.add(model);
-    displays.push({ id, model, label: null, z, dip: 0 });
+    displays.push({ id, model, label: null, grp, dip: 0 });
   });
-  const o = { displays, X, inside: [null, null], cd: 0, coin: null, zc, G };
+  const sign = textPlane('SHOP', 2.2, 0.6, '#ffffff', 'bold 120px sans-serif', '#d86cff'); sign.position.set(9.95, 2.75, 0); sign.rotation.y = -Math.PI / 2; G.add(sign);
+  const o = { displays, inside: [null, null], cd: 0, coin: null, G };
   shopObj = o; shopRefresh(); return o;
 }
 let shopObj = null;
@@ -449,25 +484,25 @@ function shopRefresh() {
     const c = COS[d.id], owned = c && (c.staff || prof.owned.includes(d.id)), worn = c ? prof.equip[c.slot] === d.id : prof.nt;
     const txt = d.id === 'nametag' ? (prof.nt ? 'NAME TAG: ON' : 'NAME TAG: OFF') : c.name.toUpperCase() + '\n' + (c.staff && !isStaff() ? 'STAFF ONLY' : !owned ? c.price + ' COINS' : worn ? 'WEARING (TAKE OFF)' : 'WEAR');
     const col = d.id === 'nametag' ? (prof.nt ? '#1b5e20' : '#5a1010') : c.staff && !isStaff() ? '#444' : !owned ? '#7c6cff' : worn ? '#1b5e20' : '#1565c0';
-    if (d.label) { d.label.parent.remove(d.label); disposeUi(d.label); }
-    d.label = textPlane(txt, 0.5, 0.14, '#ffffff', 'bold 40px sans-serif', col); d.label.position.set(o.X - 0.22, 0.86, d.z); d.label.rotation.set(0, -Math.PI / 2, 0); d.label.rotateX(-0.5); o.G.add(d.label);
+    if (d.label) { d.grp.remove(d.label); disposeUi(d.label); }
+    d.label = textPlane(txt, 0.5, 0.14, '#ffffff', 'bold 40px sans-serif', col); d.label.position.set(0, 0.86, 0.3); d.label.rotation.x = -0.5; d.grp.add(d.label);
   }
-  if (o.coin) { o.coin.parent.remove(o.coin); disposeUi(o.coin); }
-  o.coin = textPlane('YOUR COINS: ' + prof.coins + '   (beat a level = 100)', 2.6, 0.2, '#ffd93d', 'bold 60px sans-serif', '#2a1240'); o.coin.position.set(o.X + 0.69, 1.85, o.zc); o.coin.rotation.y = -Math.PI / 2; o.G.add(o.coin);
+  if (o.coin) { o.G.remove(o.coin); disposeUi(o.coin); }
+  o.coin = textPlane('YOUR COINS: ' + prof.coins + '   (beat a level = 100)', 3.2, 0.24, '#ffd93d', 'bold 60px sans-serif', '#2a1240'); o.coin.position.set(9.95, 2.2, 0); o.coin.rotation.y = -Math.PI / 2; o.G.add(o.coin);
 }
 const _sp = new V3();
 function updateShop(dt) {
   const o = shopObj; if (!o || !lPaw) return; o.cd -= dt;
-  for (const d of o.displays) { d.model.rotation.y += dt * 0.8; if (d.dip > 0) { d.dip -= dt; if (d.label) d.label.position.x = o.X - 0.22 + (d.dip > 0 ? 0.015 : 0); } }
+  for (const d of o.displays) { d.model.rotation.y += dt * 0.8; if (d.dip > 0) { d.dip -= dt; if (d.label) d.label.position.z = d.dip > 0 ? 0.285 : 0.3; } }
   [lPaw, rPaw].forEach((paw, pi) => {
-    let hit = null; for (const d of o.displays) { _sp.copy(paw.position); if (Math.abs(_sp.z - d.z) < 0.26 && Math.abs(_sp.y - 0.86) < 0.09 && _sp.x > o.X - 0.34 && _sp.x < o.X - 0.12) { hit = d; break; } }
+    let hit = null; for (const d of o.displays) { _sp.copy(paw.position); d.grp.worldToLocal(_sp); if (Math.abs(_sp.x) < 0.27 && Math.abs(_sp.y - 0.86) < 0.1 && _sp.z > 0.16 && _sp.z < 0.44) { hit = d; break; } }
     if (hit && hit !== o.inside[pi] && o.cd <= 0) { o.cd = 0.4; hit.dip = 0.15; playTap(paw.position, 0.3); const h = hands[pi ? 'right' : 'left']; if (h) pulse(h, 0.4, 30); shopPress(hit.id); }
     o.inside[pi] = hit;
   });
 }
 function buildLobby(seed) {
   const G = new THREE.Group(); scene.add(G);
-  const R = 9;
+  const R = 14;
   const L = { seed, kind: 'lobby', title: 'THE LOBBY', group: G, fuses: [], lamps: [], gate: null, lives: TEAM_LIVES, phase: 'play', gateOpen: false, objName: 'LOBBY', goalText: 'PICK A GAME', openText: '', openMsg: '', spawn: new V3(0, 0, 2.5), exitPos: new V3(), escaped: () => false, setExitGreen() {}, wristText: () => 'THE LOBBY' };
   // round plaza: flat floor + a circular wall that keeps you in
   L.noGrip = p => Math.hypot(p.x, p.z) > R - 0.4 && p.y > 1.2;
@@ -478,7 +513,7 @@ function buildLobby(seed) {
   const skyTex = canvasTex(16, 512, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#7fb8ff'); gr.addColorStop(0.42, '#c9b8ff'); gr.addColorStop(0.5, '#ffc2e6'); gr.addColorStop(0.56, '#ffe0b0'); gr.addColorStop(1, '#ffd0ea'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false })); sky.renderOrder = -10; G.add(sky);
   // rainbow checker floor
-  const floorTex = canvasTex(512, 512, (g, w, h) => { const n = 8, s = w / n; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = (i + j) % 2 ? '#fff4fb' : RAINBOW[(i + j * 3) % RAINBOW.length]; g.fillRect(i * s, j * s, s, s); } g.globalAlpha = 0.12; g.fillStyle = '#fff'; for (let k = 0; k < 40; k++) { g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 3 + Math.random() * 8, 0, 7); g.fill(); } }, [3, 3]);
+  const floorTex = canvasTex(512, 512, (g, w, h) => { const n = 8, s = w / n; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = (i + j) % 2 ? '#fff4fb' : RAINBOW[(i + j * 3) % RAINBOW.length]; g.fillRect(i * s, j * s, s, s); } g.globalAlpha = 0.12; g.fillStyle = '#fff'; for (let k = 0; k < 40; k++) { g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 3 + Math.random() * 8, 0, 7); g.fill(); } }, [5, 5]);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(R + 0.2, 64), new THREE.MeshLambertMaterial({ map: floorTex })); floor.rotation.x = -Math.PI / 2; G.add(floor);
   // low striped wall around the edge + a fluffy cloud ring outside it
   const wallTex = canvasTex(1024, 64, (g, w, h) => { const s = w / 28; for (let i = 0; i < 28; i++) { g.fillStyle = RAINBOW[i % RAINBOW.length]; g.fillRect(i * s, 0, s, h); } g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(0, 0, w, h * 0.18); });
@@ -496,9 +531,9 @@ function buildLobby(seed) {
   for (let i = 0; i < 22; i++) { const c = RAINBOW[i % RAINBOW.length], m = new THREE.Mesh(geos[i % geos.length], new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.3 })); const a = i * 2.4, r = 2.5 + (i * 37 % 60) / 10; m.position.set(Math.cos(a) * r, 2.6 + (i * 13 % 30) / 10, Math.sin(a) * r); m.userData = { y: m.position.y, ph: i * 0.7, sp: 0.3 + (i % 5) * 0.15 }; G.add(m); toys.push(m); }
   // balloons
   const lineM = new THREE.LineBasicMaterial({ color: 0xffffff });
-  [[5.5, 4.5], [-3.5, 6.8], [2.5, -6.8]].forEach(([x, z], i) => { const c = RAINBOW[(i * 2) % RAINBOW.length], b = new THREE.Mesh(new THREE.SphereGeometry(0.38, 16, 12), new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.25 })); b.scale.y = 1.2; b.position.set(x, 3.2 + i * 0.3, z); G.add(b); const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(x, 0.4, z), new V3(x, b.position.y - 0.45, z)]), lineM); G.add(ln); const knot = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.3), lam(0xffffff)); knot.position.set(x, 0.2, z); G.add(knot); addBox(new V3(x - 0.15, 0, z - 0.15), new V3(x + 0.15, 0.4, z + 0.15)); b.userData = { y: b.position.y, ph: i, sp: 0.8 }; toys.push(b); });
+  [[4.5, 8.5], [-6.5, 9.5], [-3.5, -9], [11, -7], [-11, 6]].forEach(([x, z], i) => { const c = RAINBOW[(i * 2) % RAINBOW.length], b = new THREE.Mesh(new THREE.SphereGeometry(0.38, 16, 12), new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.25 })); b.scale.y = 1.2; b.position.set(x, 3.2 + i * 0.3, z); G.add(b); const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(x, 0.4, z), new V3(x, b.position.y - 0.45, z)]), lineM); G.add(ln); const knot = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.3), lam(0xffffff)); knot.position.set(x, 0.2, z); G.add(knot); addBox(new V3(x - 0.15, 0, z - 0.15), new V3(x + 0.15, 0.4, z + 0.15)); b.userData = { y: b.position.y, ph: i, sp: 0.8 }; toys.push(b); });
   // candy blocks to climb (gorilla style)
-  [[5.2, -3.2, 0.5], [6.0, -4.3, 1.0], [6.6, -5.4, 1.6], [5.6, -6.3, 2.2], [3.0, 5.6, 0.7], [-1.6, 6.4, 1.3]].forEach(([x, z, h], i) => { const c = RAINBOW[(i * 3 + 1) % RAINBOW.length], m = new THREE.Mesh(new THREE.BoxGeometry(1.1, h, 1.1), new THREE.MeshLambertMaterial({ color: c })); m.position.set(x, h / 2, z); G.add(m); const top = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 1.16), lam(0xffffff)); top.position.set(x, h, z); G.add(top); addBox(new V3(x - 0.55, 0, z - 0.55), new V3(x + 0.55, h, z + 0.55)); });
+  [[3.5, -6.5, 0.5], [4.4, -7.5, 1.0], [5.2, -8.6, 1.6], [4.4, -9.8, 2.2], [3.2, -11.0, 2.8], [2.5, 9.0, 0.7], [-2.5, 10.0, 1.3], [8.5, 8.5, 0.9]].forEach(([x, z, h], i) => { const c = RAINBOW[(i * 3 + 1) % RAINBOW.length], m = new THREE.Mesh(new THREE.BoxGeometry(1.1, h, 1.1), new THREE.MeshLambertMaterial({ color: c })); m.position.set(x, h / 2, z); G.add(m); const top = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 1.16), lam(0xffffff)); top.position.set(x, h, z); G.add(top); addBox(new V3(x - 0.55, 0, z - 0.55), new V3(x + 0.55, h, z + 0.55)); });
   // OWNER ROOM: golden booth on the left, only opens for the owner
   const gold = new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0xb07800, emissiveIntensity: 0.55 });
   const OX = -5.6, OD = 2.8, OW = 1.5, OH = 2.6; // front at x=OX, room goes to x=OX-OD
@@ -522,11 +557,13 @@ function buildLobby(seed) {
   const welcome = textPlane('WELCOME, OWNER', 1.4, 0.25, '#5a3a00', 'bold 80px sans-serif'); welcome.position.set(OX - OD + 0.12, 1.9, 0); welcome.rotation.y = Math.PI / 2; G.add(welcome);
   buildComputer(G); buildShop(G);
   L.dispose = () => { term.obj = null; shopObj = null; };
-  let t = 0, gateUp = 0;
+  let t = 0, gateUp = 0, crownCd = 0;
   L.update = dt => {
     t += dt; updateComputer(dt); updateShop(dt);
     for (const m of toys) { m.position.y = m.userData.y + Math.sin(t * m.userData.sp * 2 + m.userData.ph) * 0.25; m.rotation.y += dt * m.userData.sp; m.rotation.x += dt * m.userData.sp * 0.5; }
-    crown.rotation.y += dt * 0.8; crown.position.y = 1.25 + Math.sin(t * 2) * 0.05; glow.material.opacity = 0.7 + Math.sin(t * 3) * 0.3;
+    crown.rotation.y += dt * 0.8; crown.position.y = 1.25 + Math.sin(t * 2) * 0.05;
+    crownCd -= dt; if (me.owner && lPaw && crownCd <= 0 && (lPaw.position.distanceTo(crown.position) < 0.32 || rPaw.position.distanceTo(crown.position) < 0.32)) { crownCd = 1.5; if (prof.equip.head === 'crown') { delete prof.equip.head; showMsg('CROWN OFF', 1.5, '#f2c14e'); } else { prof.equip.head = 'crown'; showMsg('YOU ARE WEARING\nTHE OWNER CROWN', 2, '#f2c14e'); } playClunk(crown.position); cosChanged(); }
+    crown.visible = prof.equip.head !== 'crown'; glow.material.opacity = 0.7 + Math.sin(t * 3) * 0.3;
     if (me.owner && gateUp < 1) { if (gateUp === 0) { gateCol.disabled = true; hint.visible = false; playClunk(bars.position); } gateUp = Math.min(1, gateUp + dt * 0.6); bars.position.y = gateUp * (OH - 0.1); }
   };
   level = L; return L;
@@ -595,6 +632,7 @@ function buildKitty(seed) {
   const glowL = new THREE.PointLight(0xb07cff, 2.0, 34); glowL.position.set(0, 5, 3); G.add(glowL);
   // the spider kitty on the ceiling
   const K = makeSpiderKitty(), HOME = new V3(0, CH - 0.9, -3); K.root.position.copy(HOME); G.add(K.root);
+  L.kitty = K;
   const ks = L.ks = { st: 'intro', n: 0, c: -1, says: false, t: 0, until: 0, det: null, webbed: {}, grab: null, tiredT: 0 };
   const host = { t: 6, queue: [], last: -1 };
   let time = 0;
@@ -1754,6 +1792,7 @@ function openModPanel(fresh) {
     items.push([me.mods.inv ? 'INVISIBLE: ON' : 'INVISIBLE: OFF', () => setMod('inv', !me.mods.inv), me.mods.inv]);
     items.push([me.uc ? 'UNDERCOVER: ON' : 'UNDERCOVER', toggleUndercover, me.uc]);
     items.push(['PLAYERS', () => { modPage = 'players'; openModPanel(); }, false, true]);
+    items.push(['+1000 COINS', () => { addCoins(1000); showMsg('+1000 COINS\n' + prof.coins + ' total', 2, '#ffd93d'); }], ['RAIN COINS', () => { requestRain(); if (modPanel) { scene.remove(modPanel.group); disposeUi(modPanel.group); modPanel = null; } }]);
     if (owner) items.push(['BRING EVERYONE', () => ownerDo('bring')], ['LAUNCH EVERYONE', () => ownerDo('launch')], ['REVIVE TEAM', () => ownerDo('revive')], ['GET ALL SWITCHES', getAllSwitches], ['NEXT LEVEL', nextLevel]);
     const cols = 2, bw = 0.31;
     items.forEach(([label, fn, on, special], i) => { const c = i % cols, r = Math.floor(i / cols); add(label, cols === 1 ? 0 : (c ? 0.165 : -0.165), 0.08 - r * 0.09, bw, fn, on ? accent : special ? dark : '#1b1b20', on ? '#111' : special ? accent : '#e9e4da'); });
@@ -1823,7 +1862,7 @@ function tpToPoint(t) {
   showMsg('THE OWNER BROUGHT YOU HERE', 2, '#f2c14e');
 }
 // who can be kicked: never the host (the room lives on their headset) or the owner; admins can't kick admins
-function cleanCos(list, p) { return (Array.isArray(list) ? list : []).filter(id => COS[id] && (!COS[id].staff || p.gold || p.admin)).slice(0, 3); }
+function cleanCos(list, p) { return (Array.isArray(list) ? list : []).filter(id => COS[id] && (!COS[id].staff || p.gold || p.admin) && (!COS[id].owner || p.gold)).slice(0, 4); }
 function canKick(id) { const p = players[id]; if (!p || id === 'H') return false; if (p.uc && !me.owner) return true; if (p.gold) return false; if (p.admin && !me.owner) return false; return true; }
 function tpTo(id) {
   const a = avatars[id]; if (!a) return; camera.getWorldPosition(_c);
@@ -2068,6 +2107,7 @@ function onHostData(c, d) {
   else if (d.t === 'kick' && (p?.gold || p?.admin)) doKick(String(d.id), !!d.ban, p);
   else if (d.t === 'myvote') gotVote(c.peer, String(d.m));
   else if (d.t === 'kfail') level.kfail?.(c.peer);
+  else if (d.t === 'rain' && (p?.gold || p?.admin)) startRainAll();
   else if (d.t === 'carry') hostCarry(String(d.id), c.peer, d.hand === 'l' ? 'l' : 'r');
   else if (d.t === 'drop') hostDrop(String(d.id), c.peer);
   else if (d.t === 'unban' && (p?.gold || p?.admin)) doUnban(String(d.dev));
@@ -2093,6 +2133,7 @@ function onClientData(d) {
   else if (d.t === 'votes') { vote.counts = d.c; refreshVoteCounts(); }
   else if (d.t === 'revive') gotRevived(d.p);
   else if (d.t === 'ks' || d.t === 'web') level.ksMsg?.(d);
+  else if (d.t === 'coinrain') startCoinRain();
   else if (d.t === 'death') playDeath(String(d.id), String(d.m), d.mp);
   else if (d.t === 'win') { level.phase = 'win'; showWin(); }
   else if (d.t === 'meow') playMeow(new V3().fromArray(d.p));
@@ -2427,6 +2468,27 @@ function updateBodies(dt) {
   if (level?.chamberGlow) level.chamberGlow.material.opacity = 0.6 + Math.sin(now / 300) * 0.25;
 }
 
+// ======================= COIN RAIN =======================
+const coinRain = { left: 0, spawnT: 0, coins: [], got: 0, dirty: false, refreshT: 0 };
+const coinGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.018, 20), coinMat = new THREE.MeshLambertMaterial({ color: 0xffcf3a, emissive: 0x8a5a00, emissiveIntensity: 0.6 });
+function requestRain() { if (!isStaff()) return; if (net.mode === 'client') send({ t: 'rain' }); else startRainAll(); }
+function startRainAll() { broadcast({ t: 'coinrain' }); startCoinRain(); }
+function startCoinRain() { coinRain.left += 45; coinRain.got = 0; showMsg('IT\'S RAINING COINS!\nGrab them with your paws!', 3, '#ffd93d'); }
+function playDing() { if (!AC) return; const t = AC.currentTime; [1320, 1980].forEach((f, i) => { const o = AC.createOscillator(); o.type = 'triangle'; o.frequency.value = f; const g = AC.createGain(); env(g, t + i * 0.06, 0.003, 0.18, 0.25); o.connect(g).connect(sfxOut); o.start(t + i * 0.06); o.stop(t + i * 0.06 + 0.3); }); }
+function updateCoinRain(dt) {
+  const R = coinRain; if (!R.left && !R.coins.length) { if (R.dirty && (R.refreshT -= dt) <= 0) { R.dirty = false; shopRefresh(); } return; }
+  camera.getWorldPosition(_c);
+  R.spawnT -= dt; while (R.left > 0 && R.spawnT <= 0) { R.spawnT += 8 / 45; R.left--; const a = Math.random() * Math.PI * 2, r = 0.4 + Math.random() * 2.8, m = new THREE.Mesh(coinGeo, coinMat);
+    m.position.set(_c.x + Math.cos(a) * r, _c.y + 3.5 + Math.random() * 2, _c.z + Math.sin(a) * r); m.rotation.set(Math.PI / 2, 0, 0); scene.add(m);
+    R.coins.push({ m, vy: -2.2 - Math.random() * 1.5, floor: floorBelow(m.position.clone()) + 0.03, landed: false, life: 16, spin: 3 + Math.random() * 4 }); }
+  R.coins = R.coins.filter(c => {
+    c.life -= dt; if (!c.landed) { c.m.position.y += c.vy * dt; c.m.rotation.z += dt * c.spin; if (c.m.position.y <= c.floor) { c.landed = true; c.m.position.y = c.floor; c.m.rotation.set(0, 0, 0); } } else c.m.rotation.y += dt * 1.5;
+    const near = me.state === 'alive' && ((lPaw && lPaw.position.distanceTo(c.m.position) < 0.32) || (rPaw && rPaw.position.distanceTo(c.m.position) < 0.32) || c.m.position.distanceTo(_c) < 0.45);
+    if (near) { prof.coins += 10; keep('pawed-coins', prof.coins); R.got += 10; R.dirty = true; R.refreshT = 1.5; playDing(); for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 0.3, 25); if (R.got % 50 === 0) showMsg('+' + R.got + ' COINS', 1, '#ffd93d'); }
+    if (near || c.life <= 0) { scene.remove(c.m); return false; } return true;
+  });
+}
+
 // ======================= GAMEMODES + VOTING =======================
 let gameMode = 'normal'; // normal | meltdown | lightsout
 const MODE_NAMES = { normal: 'NORMAL', meltdown: 'MELTDOWN', lightsout: 'LIGHTS OUT' };
@@ -2589,7 +2651,7 @@ function tick() {
   // lamps flicker
   for (const l of level.lamps) { const v = vnoise(performance.now() / 120 + l.ph, 0, 0); l.mesh.material.color.setScalar(v > 0.55 ? 1 : v > 0.45 ? 0.3 : 0.05); }
   if (net.mode !== 'client' && gameStarted) hostMonsters(dt);
-  updateVrMenu(dt); updateModPanel(dt); updateWinPanel(dt); updateVoicePanel(dt); if (inVR) voiceButtons(); voiceTick(dt); updateGore(dt); updateVote(dt); modeFx(dt); carryInput(); updateBodies(dt); if (net.mode !== 'client' && gameStarted) hostBodies(dt);
+  updateVrMenu(dt); updateModPanel(dt); updateWinPanel(dt); updateVoicePanel(dt); if (inVR) voiceButtons(); voiceTick(dt); updateGore(dt); updateVote(dt); modeFx(dt); updateCoinRain(dt); carryInput(); updateBodies(dt); if (net.mode !== 'client' && gameStarted) hostBodies(dt);
   animateMonsters(dt);
   if (gameStarted) netTick(dt); updateAvatars(dt); drawWrist();
   // dread
