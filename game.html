@@ -2386,8 +2386,15 @@ function animateMonsters(dt) {
 // ======================= DEAD UNTIL REVIVED: bodies + revive chambers =======================
 const bodyMeshes = {};
 function findFreeSpot(c) {
-  for (let r = 1.4; r < 6; r += 0.6) for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2, p = new V3(c.x + Math.cos(a) * r, c.y + 2, c.z + Math.sin(a) * r), y = floorBelow(p); if (y < c.y - 3) continue; const q = new V3(p.x, y + 0.9, p.z); if (sdScene(q, _N, 1) > 0.6 && !pointInWalls(q)) return new V3(p.x, y, p.z); }
-  return c.clone();
+  for (let r = 1.4; r < 9; r += 0.6) for (let k = 0; k < 12; k++) {
+    const a = k / 12 * Math.PI * 2, x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+    if (terrainFn) { // hills: stand on the grass, and only where it's fairly flat
+      const g = groundH(x, z), slope = Math.max(...[[0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]].map(([dx, dz]) => Math.abs(groundH(x + dx, z + dz) - g)));
+      if (slope > 0.25) continue; const q = new V3(x, g + 0.9, z); if (sdScene(q, _N, 1) > 0.6 && !pointInWalls(q)) return new V3(x, g - 0.02, z); continue;
+    }
+    const p = new V3(x, c.y + 2, z), y = floorBelow(p); if (y < c.y - 3) continue; const q = new V3(x, y + 0.9, z); if (sdScene(q, _N, 1) > 0.6 && !pointInWalls(q)) return new V3(x, y, z);
+  }
+  return terrainFn ? new V3(c.x, groundH(c.x, c.z), c.z) : c.clone();
 }
 function buildChamber(L) {
   const G = new THREE.Group(); L.group.add(G);
