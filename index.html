@@ -384,6 +384,7 @@ function buildLobby(seed) {
   const R = 9;
   const L = { seed, kind: 'lobby', title: 'THE LOBBY', group: G, fuses: [], lamps: [], gate: null, lives: TEAM_LIVES, phase: 'play', gateOpen: false, objName: 'LOBBY', goalText: 'PICK A GAME', openText: '', openMsg: '', spawn: new V3(0, 0, 2.5), exitPos: new V3(), escaped: () => false, setExitGreen() {}, wristText: () => 'THE LOBBY' };
   // round plaza: flat floor + a circular wall that keeps you in
+  L.noGrip = p => Math.hypot(p.x, p.z) > R - 0.4 && p.y > 1.2;
   extraSdf = (p, n) => { let d = p.y; n.set(0, 1, 0); const r = Math.hypot(p.x, p.z), w = R - r; if (w < d) { d = w; n.set(-p.x / (r || 1), 0, -p.z / (r || 1)); } return d; };
   const lam = c => new THREE.MeshLambertMaterial({ color: c });
   const RAINBOW = ['#ff5e7e', '#ff9f43', '#ffd93d', '#6bdb6b', '#4fc3ff', '#7c6cff', '#d86cff'];
@@ -1300,7 +1301,7 @@ function startMusic() {
 }
 
 // ======================= LOCAL PLAYER =======================
-const me = { owner: false, admin: false, uc: false, dev: (() => { try { let d = localStorage.getItem('pawed-dev'); if (!d) { d = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('pawed-dev', d); } return d; } catch (e) { return 'x' + Math.random(); } })(), mods: { light: false, freeze: false, fly: false, speed: false }, name: 'Cat', color: '#e08a3c', state: 'alive', scareT: 0, flash: true, vel: new V3(), velHist: [], wasContact: false, grounded: false, noiseT: 0, scareObj: null, scareType: null };
+const me = { owner: false, admin: false, uc: false, dev: (() => { try { let d = localStorage.getItem('pawed-dev'); if (!d) { d = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('pawed-dev', d); } return d; } catch (e) { return 'x' + Math.random(); } })(), mods: { light: false, freeze: false, fly: false, speed: false, inv: false }, name: 'Cat', color: '#e08a3c', state: 'alive', scareT: 0, flash: true, vel: new V3(), velHist: [], wasContact: false, grounded: false, noiseT: 0, scareObj: null, scareType: null };
 let arrow, lPaw, rPaw, flashlight, flashTarget, catGlow, wrist, wristCtx, wristTex;
 function buildLocalPlayer() {
   if (lPaw) { scene.remove(lPaw, rPaw); }
@@ -1370,10 +1371,15 @@ function vrLocomotion(dt) {
     h.grip.updateMatrixWorld(true);
     _T.set(0, -0.01, 0.02).applyMatrix4(h.grip.matrixWorld);
     if (h.prevT) h.hv.subVectors(_T, h.prevT).divideScalar(dt); h.prevT = (h.prevT || new V3()).copy(_T);
-    const sd = sdScene(_T, _N, 0.5);
+    let sd = sdScene(_T, _N, 0.5);
+    const ground = _N.y > 0.6;
+    // tired from climbing, or an invisible boundary (like the sky above the lobby wall): the claws can't hold on
+    if (!ground && (me.tired || level?.noGrip?.(_T))) sd = 9;
+    // the ground can be pushed on, but not grabbed: lifting the paw lets go instead of pulling you down
+    if (h.contact && h.ground && _T.y - h.anchor.y > 0.012) sd = 9;
     if (sd < HAND_R + (h.contact ? 0.025 : 0)) {
       if (!h.contact) {
-        h.contact = true; h.anchor.copy(_T).addScaledVector(_N, HAND_R - sd);
+        h.contact = true; h.ground = ground; h.anchor.copy(_T).addScaledVector(_N, HAND_R - sd);
         const impact = Math.abs(h.hv.dot(_N)) + h.hv.length() * 0.3, hard = clamp(impact / 4, 0, 1);
         playTap(_T, hard); pulse(h, 0.25 + hard * 0.6, 30);
         if (impact > 1.6) emitNoise(_T, clamp(impact * 4, 5, 20));
@@ -1385,6 +1391,11 @@ function vrLocomotion(dt) {
   }
   if (n) rig.position.addScaledVector(disp, 1 / n);
   bodyCollide(true);
+  // climbing stamina: 5 seconds holding walls without touching the ground, then you slip and fall
+  const onWall = ['left', 'right'].some(k => hands[k]?.contact && !hands[k].ground), onGround = me.grounded || ['left', 'right'].some(k => hands[k]?.contact && hands[k].ground);
+  if (onGround) { me.climbT = 0; if (me.tired) { me.tired = false; lastWrist = ''; } }
+  else if (onWall && !me.tired) { me.climbT = (me.climbT || 0) + dt; if (me.climbT > 4 && me.climbT - dt <= 4) for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 0.3, 80);
+    if (me.climbT > 5) { me.tired = true; lastWrist = ''; for (const k of ['left', 'right']) { if (hands[k]) { hands[k].contact = false; pulse(hands[k], 0.8, 300); } } showMsg('TOO TIRED!', 1.2, '#ff8a7d'); } }
   if (n) {
     const iv = new V3().subVectors(rig.position, _prev).divideScalar(dt); me.velHist.push(iv); if (me.velHist.length > 6) me.velHist.shift();
     me.vel.set(0, 0, 0); me.velHist.forEach(v => me.vel.add(v)); me.vel.divideScalar(me.velHist.length);
@@ -1476,7 +1487,8 @@ function setMod(k, on) {
   if (!isStaff()) return;
   if (k === 'light') { me.mods.light = on; applyEnv(); }
   if (k === 'fly') { me.mods.fly = on; me.vel.set(0, 0, 0); }
-  if (k === 'speed' && me.owner) me.mods.speed = on;
+  if (k === 'speed') me.mods.speed = on;
+  if (k === 'inv') { me.mods.inv = on; showMsg(on ? 'INVISIBLE' : 'VISIBLE AGAIN', 1.5, '#9be3ff'); if (net.mode === 'client') sendProfile(); }
   if (k === 'freeze') { if (net.mode === 'client') { send({ t: 'freeze', on }); me.mods.freeze = on; } else setFreeze(on); }
   syncModButtons(); if (modPanel) openModPanel();
 }
@@ -1499,19 +1511,21 @@ function openModPanel(fresh) {
   else { if (modPanel) { scene.remove(modPanel.group); disposeUi(modPanel.group); } camera.getWorldPosition(_c); const dir = new V3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion())).setY(0).normalize(); group.position.copy(_c).addScaledVector(dir, 0.45); group.position.y = _c.y - 0.15; group.lookAt(_c.x, group.position.y, _c.z); }
   const owner = me.owner, accent = owner ? '#f2c14e' : '#4fb6ff', dark = owner ? '#3a2a08' : '#082a44';
   const add = (label, x, y, w, fn, col = '#1b1b20', ink = '#e9e4da') => { const m = btnMesh(label, w, 0.075, col, ink); m.position.set(x, y, 0); group.add(m); buttons.push({ m, w, h: 0.075, fn }); };
-  let rows = 0, W = owner ? 0.68 : 0.5;
+  let rows = 0, W = 0.68;
   if (modPage === 'mods') {
     const items = [['light', 'LIGHTS ON'], ['freeze', 'FREEZE MONSTERS'], ['fly', 'FLY']].map(([k, label]) => [label + (me.mods[k] ? ': ON' : ': OFF'), () => setMod(k, !me.mods[k]), me.mods[k]]);
+    items.push([me.mods.speed ? 'SPEED: ON' : 'SPEED: OFF', () => setMod('speed', !me.mods.speed), me.mods.speed]);
+    items.push([me.mods.inv ? 'INVISIBLE: ON' : 'INVISIBLE: OFF', () => setMod('inv', !me.mods.inv), me.mods.inv]);
     items.push([me.uc ? 'UNDERCOVER: ON' : 'UNDERCOVER', toggleUndercover, me.uc]);
     items.push(['PLAYERS', () => { modPage = 'players'; openModPanel(); }, false, true]);
-    if (owner) items.push([me.mods.speed ? 'SPEED: ON' : 'SPEED BOOST', () => setMod('speed', !me.mods.speed), me.mods.speed], ['BRING EVERYONE', () => ownerDo('bring')], ['LAUNCH EVERYONE', () => ownerDo('launch')], ['REVIVE TEAM', () => ownerDo('revive')], ['GET ALL SWITCHES', getAllSwitches], ['NEXT LEVEL', nextLevel]);
-    const cols = owner ? 2 : 1, bw = owner ? 0.31 : 0.44;
+    if (owner) items.push(['BRING EVERYONE', () => ownerDo('bring')], ['LAUNCH EVERYONE', () => ownerDo('launch')], ['REVIVE TEAM', () => ownerDo('revive')], ['GET ALL SWITCHES', getAllSwitches], ['NEXT LEVEL', nextLevel]);
+    const cols = 2, bw = 0.31;
     items.forEach(([label, fn, on, special], i) => { const c = i % cols, r = Math.floor(i / cols); add(label, cols === 1 ? 0 : (c ? 0.165 : -0.165), 0.08 - r * 0.09, bw, fn, on ? accent : special ? dark : '#1b1b20', on ? '#111' : special ? accent : '#e9e4da'); });
     rows = Math.ceil(items.length / cols);
   } else {
     const others = Object.keys(players).filter(id => id !== net.myId).slice(0, 9);
     if (!others.length) { const n = textPlane('No other cats here', 0.44, 0.04, '#bbb', '36px monospace'); n.position.y = 0.08; group.add(n); }
-    const L = owner ? -0.23 : -0.14;
+    const L = -0.23;
     others.forEach((id, i) => {
       const p = players[id], y = 0.08 - i * 0.085, star = (p.gold || p.admin) && (!p.uc || owner);
       const nm = textPlane((star ? '★ ' : '') + (p.name || 'Cat') + (id === 'H' ? ' (host)' : ''), 0.2, 0.045, star && p.gold ? '#f2c14e' : star ? '#4fb6ff' : '#e9e4da', '40px monospace'); nm.position.set(L, y, 0); group.add(nm);
@@ -1520,8 +1534,11 @@ function openModPanel(fresh) {
       if (canKick(id)) { b('KICK', 0.08, () => kickPlayer(id, false), '#40300a'); b('BAN', 0.065, () => kickPlayer(id, true), '#401414'); }
       if (owner && !p.gold) { b('KILL', 0.07, () => ownerDo('kill', id), '#5a0a0a'); b(p.admin ? 'UNADMIN' : 'ADMIN', 0.1, () => ownerDo(p.admin ? 'unadmin' : 'mkadmin', id), p.admin ? '#2a1a40' : '#082a44'); }
     });
-    rows = Math.max(1, others.length) + 1;
-    add('BACK', 0, 0.08 - Math.max(1, others.length) * 0.085 - 0.02, W - 0.06, () => { modPage = 'mods'; openModPanel(); }, dark, accent);
+    const banned = net.mode === 'client' ? (net.banList || []) : [...net.bans];
+    banned.slice(0, 4).forEach(([dev, name], i) => { const y = 0.08 - (Math.max(1, others.length) + i) * 0.085; const nm = textPlane('BANNED: ' + name, 0.3, 0.045, '#ff8a7d', '40px monospace'); nm.position.set(-0.12, y, 0); group.add(nm); add('UNBAN', 0.2, y, 0.14, () => unbanPlayer(dev, name), '#14401c'); });
+    const extra = Math.min(4, banned.length);
+    rows = Math.max(1, others.length) + extra + 1;
+    add('BACK', 0, 0.08 - (Math.max(1, others.length) + extra) * 0.085 - 0.02, W - 0.06, () => { modPage = 'mods'; openModPanel(); }, dark, accent);
   }
   const hgt = 0.2 + rows * 0.09;
   const bg = new THREE.Mesh(new THREE.PlaneGeometry(W, hgt), new THREE.MeshBasicMaterial({ color: owner ? 0x14100a : 0x06121c, transparent: true, opacity: 0.92 })); bg.position.set(0, 0.22 - hgt / 2, -0.02); group.add(bg);
@@ -1535,13 +1552,14 @@ function toggleUndercover() {
   if (!isStaff()) return;
   if (!me.uc) { ucSaved = { name: me.name, color: me.color }; me.uc = true; me.name = UC_NAMES[Math.floor(Math.random() * UC_NAMES.length)] + Math.floor(Math.random() * 90 + 10); setPawColor('#' + new THREE.Color().setHSL(Math.random(), 0.6, 0.55).getHexString()); showMsg('UNDERCOVER\nYou are ' + me.name, 2.5, '#9be3ff'); }
   else { me.uc = false; if (ucSaved) { me.name = ucSaved.name; setPawColor(ucSaved.color); } showMsg('UNDERCOVER OFF', 2, '#9be3ff'); }
-  if (net.mode === 'client') send({ t: 'profile', name: me.name, color: me.color, uc: me.uc });
+  if (net.mode === 'client') sendProfile();
   if (modPanel) openModPanel();
 }
+function sendProfile() { send({ t: 'profile', name: me.name, color: me.color, uc: me.uc, inv: me.mods.inv }); }
 // admin given/taken by the owner (for this room). Taking it away also forgets the saved admin password on that device.
 function setAdminLocal(on) {
   if (me.owner) return;
-  if (!on) { me.admin = false; adminPriv = null; me.uc = false; try { localStorage.removeItem('pawed-admin'); } catch (e) {} if (modPanel) { scene.remove(modPanel.group); disposeUi(modPanel.group); modPanel = null; } for (const k of ['light', 'freeze', 'fly']) me.mods[k] = false; applyEnv(); showMsg('YOUR ADMIN WAS REMOVED', 3, '#ff8a7d'); }
+  if (!on) { me.admin = false; adminPriv = null; me.uc = false; try { localStorage.removeItem('pawed-admin'); } catch (e) {} if (modPanel) { scene.remove(modPanel.group); disposeUi(modPanel.group); modPanel = null; } for (const k of ['light', 'freeze', 'fly', 'speed', 'inv']) me.mods[k] = false; applyEnv(); if (net.mode === 'client') sendProfile(); showMsg('YOUR ADMIN WAS REMOVED', 3, '#ff8a7d'); }
   else { me.admin = true; showMsg('YOU ARE NOW AN ADMIN\nPress B for the admin panel', 3, '#4fb6ff'); }
   termDraw();
 }
@@ -1585,13 +1603,16 @@ function kickPlayer(id, ban) {
 function doKick(id, ban, by) {
   const target = players[id]; if (!target || id === 'H' || target.gold || (target.admin && !by?.gold)) return;
   const c = net.conns.find(x => x.peer === id); if (!c) return;
-  if (ban && net.devs[id]) net.bans.add(net.devs[id]);
+  if (ban && net.devs[id]) { net.bans.set(net.devs[id], target.name || 'Cat'); net.unbanned.delete(net.devs[id]); }
   c.send({ t: 'kicked', ban }); setTimeout(() => c.close(), 400);
 }
-function banLeft() { if (me.owner) return 0; try { const until = +localStorage.getItem('pawed-ban') || 0; return until > Date.now() ? Math.ceil((until - Date.now()) / 3600000) : 0; } catch (e) { return 0; } }
+function myBans() { if (me.owner) return []; try { const b = JSON.parse(localStorage.getItem('pawed-bans') || '{}'), now = Date.now(); return Object.keys(b).filter(k => b[k] > now); } catch (e) { return []; } }
+function banLeft() { return 0; } // bans are per room now
+function doUnban(dev) { if (!net.bans.has(dev)) return; net.bans.delete(dev); net.unbanned.add(dev); }
+function unbanPlayer(dev, name) { if (!isStaff()) return; if (net.mode === 'client') send({ t: 'unban', dev }); else doUnban(dev); net.banList = (net.banList || []).filter(([d]) => d !== dev); showMsg('UNBANNED ' + String(name).toUpperCase(), 2, '#7dff8a'); setTimeout(() => { if (modPanel) openModPanel(); }, 600); }
 function gotKicked(ban) {
   if (me.owner) return; // the owner can't be kicked or banned
-  if (ban) try { localStorage.setItem('pawed-ban', String(Date.now() + 24 * 3600000)); } catch (e) {}
+  if (ban) try { const b = JSON.parse(localStorage.getItem('pawed-bans') || '{}'); b[net.code] = Date.now() + 24 * 3600000; localStorage.setItem('pawed-bans', JSON.stringify(b)); } catch (e) {}
   net.host = null; showMsg(ban ? 'YOU WERE BANNED\n(24 hours)' : 'YOU WERE KICKED', 4, '#ff5e5e');
   setTimeout(() => location.reload(), 3500); // back to the lobby
 }
@@ -1608,7 +1629,7 @@ function respawn() {
   me.vel.set(0, 0, 0); me.velHist = []; me.wasContact = false;
   for (const k of ['left', 'right']) if (hands[k]) hands[k].contact = false;
   const idx = Math.max(0, Object.keys(players).sort().indexOf(net.myId)), rp = level.respawnPoint?.(), sp = rp ? rp : level.spawn.clone().add(new V3((idx % 3 - 1) * 1.2, 0, Math.floor(idx / 3) * 1.2));
-  me.grabT = 0; camera.getWorldPosition(_c); rig.position.x += sp.x - _c.x; rig.position.z += sp.z - _c.z; rig.position.y += (rp ? sp.y : groundH(sp.x, sp.z)) + 0.9 - _c.y;
+  me.grabT = 0; me.climbT = 0; me.tired = false; camera.getWorldPosition(_c); rig.position.x += sp.x - _c.x; rig.position.z += sp.z - _c.z; rig.position.y += (rp ? sp.y : groundH(sp.x, sp.z)) + 0.9 - _c.y;
 }
 function selfCaught(type) {
   if (me.state !== 'alive' || level.phase !== 'play') return;
@@ -1632,7 +1653,7 @@ function updateScare(dt) {
 }
 
 // ======================= NETWORK =======================
-const net = { mode: 'solo', peer: null, conns: [], host: null, myId: 'H', code: '', ready: false, devs: {}, bans: new Set() };
+const net = { mode: 'solo', peer: null, conns: [], host: null, myId: 'H', code: '', ready: false, devs: {}, bans: new Map(), unbanned: new Set() };
 const players = {}; // id -> {name,color,h,hq,lh,rh,fd,fl,ghost}
 const avatars = {};
 function send(m) { if (net.host?.open) net.host.send(m); }
@@ -1641,14 +1662,13 @@ function setStatus(s) { $('status').textContent = s; vrStatus = s; if (vrMenu &&
 function makeCode() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += a[Math.floor(Math.random() * a.length)]; return s; }
 function startSolo() { net.mode = 'solo'; net.ready = true; newRound(Math.floor(Math.random() * 1e9)); setStatus('Solo game ready.'); enableStart(); }
 const MAX_PLAYERS = 10;
-function resetNet() { const old = net.peer; net.peer = null; try { old?.destroy(); } catch (e) {} net.conns = []; net.host = null; net.mode = 'solo'; net.ready = false; net.code = ''; net.busy = false; net.myId = 'H'; net.devs = {}; net.bans = new Set(); for (const id in players) { delete players[id]; removeAvatar(id); } }
+function resetNet() { const old = net.peer; net.peer = null; try { old?.destroy(); } catch (e) {} net.conns = []; net.host = null; net.mode = 'solo'; net.ready = false; net.code = ''; net.busy = false; net.myId = 'H'; net.devs = {}; net.bans = new Map(); net.unbanned = new Set(); for (const id in players) { delete players[id]; removeAvatar(id); } }
 function startHost() { hostRoom(makeCode()); }
 function startJoin() { const code = $('code').value.trim().toUpperCase(); if (code.length < 3) return setStatus('Type the room code first.'); joinRoom(code); }
 // public servers: PUBLIC1, PUBLIC2, ... each holds 10 cats. Full? try the next one. Missing? create it.
 function joinPublic(n = 1) { if (n > 50) { resetNet(); return setStatus('Could not find a public server. Try again.'); } joinRoom('PUBLIC' + n, { pub: n }); }
 function roomLabel(code, pub) { return pub ? 'public server ' + pub : 'room ' + code; }
 function hostRoom(code, opts = {}) {
-  const bl = banLeft(); if (bl) return setStatus('You are banned for ' + bl + ' more hour' + (bl > 1 ? 's' : '') + '.');
   if (!window.Peer) { setStatus('Multiplayer library did not load. Playing solo.'); return startSolo(); }
   resetNet(); net.mode = 'host'; net.code = code; net.busy = true; setStatus('Opening ' + roomLabel(code, opts.pub) + '…');
   const peer = net.peer = new Peer(ROOM_PREFIX + code); peer.on('call', onCall); askMic();
@@ -1668,7 +1688,6 @@ function hostRoom(code, opts = {}) {
   });
 }
 function joinRoom(code, opts = {}) {
-  const bl = banLeft(); if (bl) return setStatus('You are banned for ' + bl + ' more hour' + (bl > 1 ? 's' : '') + '.');
   if (!window.Peer) return setStatus('Multiplayer library did not load.');
   resetNet(); net.mode = 'client'; net.code = code; net.busy = true; setStatus((opts.pub ? 'Looking for ' : 'Connecting to ') + roomLabel(code, opts.pub) + '…');
   const peer = net.peer = new Peer(); peer.on('call', onCall); askMic();
@@ -1676,8 +1695,9 @@ function joinRoom(code, opts = {}) {
   peer.on('open', id => {
     if (net.peer !== peer) return;
     net.myId = id; const c = peer.connect(ROOM_PREFIX + code, { reliable: true }); net.host = c;
-    c.on('open', async () => { c.send({ t: 'hello', name: me.name, color: me.color, dev: me.dev, sig: await ownerSign('owner:' + id), asig: await adminSign('admin:' + id) }); setStatus('Connected. Waiting for the level…'); });
+    c.on('open', async () => { c.send({ t: 'hello', name: me.name, color: me.color, dev: me.dev, bans: myBans(), sig: await ownerSign('owner:' + id), asig: await adminSign('admin:' + id) }); setStatus('Connected. Waiting for the level…'); });
     c.on('data', d => {
+      if (d.t === 'kicked' && d.ban && !net.ready) { clearTimeout(giveUp); if (opts.pub) return joinPublic(opts.pub + 1); resetNet(); return setStatus('You are banned from room ' + code + '.'); }
       if (d.t === 'full') { clearTimeout(giveUp); if (opts.pub) joinPublic(opts.pub + 1); else { resetNet(); setStatus('Room ' + code + ' is full (10 cats max).'); } return; }
       if (d.t === 'init') { clearTimeout(giveUp); net.busy = false; if (opts.pub && !net.ready) setTimeout(() => setStatus('You are in public server ' + opts.pub + '.'), 50); }
       onClientData(d);
@@ -1694,13 +1714,15 @@ function onHostData(c, d) {
   const p = players[c.peer];
   if (d.t === 'hello') {
     const dev = String(d.dev || '').slice(0, 40); net.devs[c.peer] = dev;
-    if (dev && net.bans.has(dev)) { c.send({ t: 'kicked', ban: true }); setTimeout(() => c.close(), 400); return; }
+    const toldBan = Array.isArray(d.bans) && d.bans.includes(net.code);
+    if (dev && (net.bans.has(dev) || (toldBan && !net.unbanned.has(dev)))) { if (toldBan && !net.bans.has(dev)) net.bans.set(dev, String(d.name).slice(0, 12)); c.send({ t: 'kicked', ban: true }); setTimeout(() => c.close(), 400); return; }
     const np = players[c.peer] = { name: String(d.name).slice(0, 12), color: /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : '#888888', ghost: false, gold: false, admin: false };
     ownerVerify('owner:' + c.peer, d.sig).then(ok => { np.gold = ok; }); adminVerify('admin:' + c.peer, d.asig).then(ok => { np.admin = ok; });
   }
   else if (d.t === 'freeze' && (p?.gold || p?.admin)) setFreeze(!!d.on);
   else if (d.t === 'kick' && (p?.gold || p?.admin)) doKick(String(d.id), !!d.ban, p);
-  else if (d.t === 'profile' && p) { p.name = String(d.name).slice(0, 12); if (/^#[0-9a-f]{6}$/i.test(d.color)) p.color = d.color; p.uc = !!d.uc && (p.gold || p.admin); }
+  else if (d.t === 'unban' && (p?.gold || p?.admin)) doUnban(String(d.dev));
+  else if (d.t === 'profile' && p) { p.name = String(d.name).slice(0, 12); if (/^#[0-9a-f]{6}$/i.test(d.color)) p.color = d.color; p.uc = !!d.uc && (p.gold || p.admin); p.inv = !!d.inv && (p.gold || p.admin); }
   else if (d.t === 'own' && p?.gold) ownerAction(d.a, String(d.id || ''), d.p);
   else if (d.t === 'nextLevel' && p?.gold) goNextLevel();
   else if (d.t === 'pose' && p) Object.assign(p, { h: d.h, hq: d.hq, lh: d.lh, rh: d.rh, fd: d.fd, fl: d.fl, ghost: d.g });
@@ -1725,6 +1747,7 @@ function onClientData(d) {
 }
 function applyState(d) {
   if (!level) return;
+  if (Array.isArray(d.bn)) net.banList = d.bn;
   for (const id in d.pl) { if (id === net.myId) continue; players[id] = d.pl[id]; }
   if (d.pl[net.myId]) me.goldConfirmed = !!d.pl[net.myId].gold;
   for (const id in players) if (id !== net.myId && !d.pl[id]) { delete players[id]; removeAvatar(id); }
@@ -1742,10 +1765,10 @@ function netTick(dt) {
   netT -= dt; if (netT > 0) return; netT = 1 / 15;
   const pose = localPose();
   if (net.mode === 'client') { send({ t: 'pose', ...pose }); return; }
-  Object.assign(players[net.myId] ||= {}, { gold: me.owner, admin: me.admin && !me.owner, uc: me.uc, name: me.name, color: me.color, h: pose.h, hq: pose.hq, lh: pose.lh, rh: pose.rh, fd: pose.fd, fl: pose.fl, ghost: pose.g });
+  Object.assign(players[net.myId] ||= {}, { gold: me.owner, admin: me.admin && !me.owner, uc: me.uc, inv: me.mods.inv, name: me.name, color: me.color, h: pose.h, hq: pose.hq, lh: pose.lh, rh: pose.rh, fd: pose.fd, fl: pose.fl, ghost: pose.g });
   if (net.mode === 'host' && net.conns.length) {
     const r = v => Math.round(v * 100) / 100;
-    broadcast({ t: 'state', pl: players, mo: monsters.map(m => ({ p: m.pos.toArray().map(r), r: r(m.tRy), s: r(m.speed), l: m.lit, st: m.state })), fu: level.fuses.map(f => f.on), lv: level.lives, ph: level.phase, go: level.gateOpen, fz: monstersFrozen, wl: level.water });
+    broadcast({ t: 'state', bn: [...net.bans].map(([d, n]) => [d, n]), pl: players, mo: monsters.map(m => ({ p: m.pos.toArray().map(r), r: r(m.tRy), s: r(m.speed), l: m.lit, st: m.state })), fu: level.fuses.map(f => f.on), lv: level.lives, ph: level.phase, go: level.gateOpen, fz: monstersFrozen, wl: level.water });
   }
 }
 function removeAvatar(id) { const a = avatars[id]; if (!a) return; scene.remove(a.root, a.lp, a.rp); delete avatars[id]; }
@@ -1763,7 +1786,7 @@ function updateAvatars(dt) {
     const sg = !!p.gold && !p.uc, sa = !!p.admin && !p.uc; if (sg !== !!a.gold || sa !== !!a.admin) { a.gold = sg; a.admin = sa; a.root.remove(a.label); a.label = nameSprite((a.gold || a.admin ? '★ ' : '') + (p.name || 'Cat'), a.gold, a.admin); a.label.position.y = 0.34; a.root.add(a.label); }
     a.lp.position.lerp(new V3().fromArray(p.lh), k); a.rp.position.lerp(new V3().fromArray(p.rh), k);
     a.lp.quaternion.copy(a.head.quaternion); a.rp.quaternion.copy(a.head.quaternion);
-    const vis = !p.ghost; a.root.visible = a.lp.visible = a.rp.visible = vis;
+    const vis = !p.ghost && !p.inv; a.root.visible = a.lp.visible = a.rp.visible = vis;
   }
 }
 
