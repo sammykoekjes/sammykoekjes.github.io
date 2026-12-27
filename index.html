@@ -266,6 +266,7 @@ function makeFuse(G, pos, rotY, labelText, onColor = 0x33ff55) {
   return { group: g, lampMat, light, ring, handle, act, on: false, prog: 0, onColor };
 }
 function buildLevel(seed, idx = 0) {
+  clearGore();
   if (level) { level.dispose?.(); scene.remove(level.group); level.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); level = null; }
   colliders = []; terrainFn = null; extraSdf = null;
   return idx === -1 ? buildLobby(seed) : idx === 3 ? buildHallway(seed) : idx === 2 ? buildShaft(seed) : idx === 1 ? buildMeadow(seed) : buildFacility(seed);
@@ -1393,9 +1394,10 @@ function vrLocomotion(dt) {
   bodyCollide(true);
   // climbing stamina: 5 seconds holding walls without touching the ground, then you slip and fall
   const onWall = ['left', 'right'].some(k => hands[k]?.contact && !hands[k].ground), onGround = me.grounded || ['left', 'right'].some(k => hands[k]?.contact && hands[k].ground);
-  if (onGround) { me.climbT = 0; if (me.tired) { me.tired = false; lastWrist = ''; } }
+  if (me.tiredT > 0) me.tiredT -= dt;
+  if (onGround) { me.climbT = 0; if (me.tired && !(me.tiredT > 0)) { me.tired = false; lastWrist = ''; showMsg('YOU CAN CLIMB AGAIN', 1, '#7dff8a'); } }
   else if (onWall && !me.tired) { me.climbT = (me.climbT || 0) + dt; if (me.climbT > 4 && me.climbT - dt <= 4) for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 0.3, 80);
-    if (me.climbT > 5) { me.tired = true; lastWrist = ''; for (const k of ['left', 'right']) { if (hands[k]) { hands[k].contact = false; pulse(hands[k], 0.8, 300); } } showMsg('TOO TIRED!', 1.2, '#ff8a7d'); } }
+    if (me.climbT > 5) { me.tired = true; me.tiredT = 3; lastWrist = ''; for (const k of ['left', 'right']) { if (hands[k]) { hands[k].contact = false; pulse(hands[k], 0.8, 300); } } showMsg('TOO TIRED!\nWait 3 seconds', 1.5, '#ff8a7d'); } }
   if (n) {
     const iv = new V3().subVectors(rig.position, _prev).divideScalar(dt); me.velHist.push(iv); if (me.velHist.length > 6) me.velHist.shift();
     me.vel.set(0, 0, 0); me.velHist.forEach(v => me.vel.add(v)); me.vel.divideScalar(me.velHist.length);
@@ -1574,7 +1576,7 @@ function ownerDo(a, id) {
 function hostSendTo(id, msg) { if (id === net.myId) onClientData(msg); else net.conns.find(c => c.peer === id)?.send(msg); }
 function ownerAction(a, id, pos) {   // runs on the host
   const p = players[id];
-  if (a === 'kill' && p && !p.gold && level.phase === 'play' && !p.ghost) { p.ghost = true; p.ghostUntil = performance.now() + 6500; const type = monsters[0]?.type || (level.watcher ? 'neighbor' : 'stalker'); if (id === net.myId) doCaught(type); else hostSendTo(id, { t: 'caught', m: type }); }
+  if (a === 'kill' && p && !p.gold && level.phase === 'play' && !p.ghost) { p.ghost = true; p.ghostUntil = performance.now() + 6500; const type = monsters[0]?.type || (level.watcher ? 'neighbor' : 'stalker'); if (id === net.myId) doCaught(type); else hostSendTo(id, { t: 'caught', m: type }); announceDeath(id, type, pos ? new V3().fromArray(pos) : null); }
   else if (a === 'unadmin' && p?.admin) { p.admin = false; if (id === net.myId) setAdminLocal(false); else hostSendTo(id, { t: 'setadmin', on: false }); }
   else if (a === 'mkadmin' && p && !p.admin && !p.gold) { p.admin = true; if (id === net.myId) setAdminLocal(true); else hostSendTo(id, { t: 'setadmin', on: true }); }
   else if (a === 'bring' && pos) for (const pid in players) { if (players[pid].gold) continue; if (pid === net.myId) tpToPoint(new V3().fromArray(pos)); else hostSendTo(pid, { t: 'tpto', p: pos }); }
@@ -1635,17 +1637,116 @@ function selfCaught(type) {
   if (me.state !== 'alive' || level.phase !== 'play') return;
   if (net.mode === 'client') { send({ t: 'selfCaught', m: type }); doCaught(type); return; }
   const p = players[net.myId]; if (p) { p.ghost = true; p.ghostUntil = performance.now() + 6500; }
-  level.lives--; lastWrist = ''; doCaught(type); if (level.lives <= 0) loseRound();
+  level.lives--; lastWrist = ''; doCaught(type); announceDeath(net.myId, type, level.watcher?.head ? level.watcher.head.getWorldPosition(new V3()) : null); if (level.lives <= 0) loseRound();
 }
 function doCaught(type) {
-  if (me.state !== 'alive') return; me.state = 'scared'; me.scareT = 0; me.scareType = type; me.scareMsg = false;
+  if (me.state !== 'alive') return; me.state = 'scared'; me.scareT = 0; me.goreHit = false; me.scareType = type; me.scareMsg = false;
   const src = type === 'neighbor' ? { face: level.watcher.head } : monsters.find(m => m.type === type); if (src) { const f = src.face.clone(true); f.position.set(0, type === 'stalker' ? -0.05 : 0, -0.42); f.rotation.set(0, 0, 0); f.scale.setScalar(type === 'neighbor' ? 1.3 : type === 'shadow' ? 0.5 : type === 'hollow' ? 1.3 : type === 'crawler' ? 1.6 : 1.5); f.getObjectByName('blades')?.removeFromParent(); camera.add(f); me.scareObj = f; }
   playScream(); for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 1, 900);
 }
+// ======================= DEATHS (gore): everyone sees the kill, each monster kills differently =======================
+const gore = { list: [], drops: [], decals: [], inst: null };
+const BLOOD_COL = new THREE.Color(0x6e0006);
+const poolTex = canvasTex(256, 256, (g, w, h) => { for (let i = 0; i < 14; i++) { const r = 30 + Math.random() * 60, x = w / 2 + (Math.random() - 0.5) * 110, y = h / 2 + (Math.random() - 0.5) * 110, gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(140,0,8,0.95)'); gr.addColorStop(0.7, 'rgba(110,0,6,0.85)'); gr.addColorStop(1, 'rgba(90,0,4,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } g.fillStyle = 'rgba(160,10,16,0.35)'; for (let i = 0; i < 30; i++) { g.beginPath(); g.arc(w / 2 + (Math.random() - 0.5) * 150, h / 2 + (Math.random() - 0.5) * 150, 2 + Math.random() * 6, 0, 7); g.fill(); } });
+const splatTex = canvasTex(512, 512, (g, w, h) => { for (let i = 0; i < 18; i++) { const x = Math.random() * w, y = Math.random() * h * 0.7, r = 10 + Math.random() * 50; g.fillStyle = `rgba(${110 + Math.random() * 40},0,6,${0.55 + Math.random() * 0.4})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); for (let k = 0; k < 8; k++) { const a = Math.random() * 7, d = r * (1 + Math.random()); g.beginPath(); g.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, 2 + Math.random() * 7, 0, 7); g.fill(); } g.fillRect(x - r * 0.15, y, r * 0.3, Math.random() * 180); } });
+const bloodOverlay = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: splatTex, transparent: true, opacity: 0, depthTest: false, depthWrite: false })); bloodOverlay.position.z = -0.2; bloodOverlay.renderOrder = 998; camera.add(bloodOverlay);
+const MAX_DROPS = 420;
+function goreInit() {
+  if (gore.inst) return;
+  gore.inst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 6, 4), new THREE.MeshLambertMaterial({ color: 0x8a0008, emissive: 0x2a0000 }), MAX_DROPS); gore.inst.count = 0; gore.inst.frustumCulled = false; scene.add(gore.inst);
+}
+function spray(p, n, speed, up = 0.5, dir = null) {
+  goreInit();
+  for (let i = 0; i < n && gore.drops.length < MAX_DROPS; i++) {
+    const v = new V3(Math.random() - 0.5, Math.random() * up + (1 - up) * (Math.random() - 0.3), Math.random() - 0.5).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8));
+    if (dir) v.addScaledVector(dir, speed * 0.6);
+    gore.drops.push({ p: p.clone().add(new V3((Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.08)), v, s: 0.6 + Math.random() * 1.3, stuck: false, n: new V3(0, 1, 0), life: 30 });
+  }
+}
+function floorBelow(p) { const q = p.clone(); for (let i = 0; i < 120; i++) { if (sdScene(q, _N, 0.5) < 0.04) return q.y; q.y -= 0.05; } return p.y - 6; }
+function addPool(p, r, grow = 1.5) {
+  const y = floorBelow(new V3(p.x, p.y + 0.3, p.z)), m = new THREE.Mesh(new THREE.CircleGeometry(1, 20), new THREE.MeshLambertMaterial({ map: poolTex, emissive: 0x2a0000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 - gore.decals.length * 0.01 }));
+  m.rotation.set(-Math.PI / 2, 0, Math.random() * 7); m.position.set(p.x, y + 0.012, p.z); m.scale.setScalar(0.01); scene.add(m);
+  gore.decals.push({ m, r, grow, t: 0, life: 45 }); if (gore.decals.length > 60) { const o = gore.decals.shift(); scene.remove(o.m); o.m.geometry.dispose(); o.m.material.dispose(); }
+}
+function playGore(pos, kind) {
+  if (!AC) return; const t = AC.currentTime, out = pos ? panner(pos) : sfxOut;
+  if (kind !== 'splash') { // wet crunch: a run of short cracks
+    for (let i = 0; i < (kind === 'crunch' ? 9 : 4); i++) { const n = noiseSrc(), bp = AC.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900 + Math.random() * 2200; bp.Q.value = 2; const g = AC.createGain(); env(g, t + i * 0.025 + Math.random() * 0.01, 0.002, 0.6, 0.04); n.connect(bp).connect(g).connect(out); n.start(t + i * 0.025, Math.random()); n.stop(t + i * 0.025 + 0.08); } }
+  const n = noiseSrc(), lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(kind === 'splash' ? 1800 : 700, t); lp.frequency.exponentialRampToValueAtTime(120, t + 0.5); const g = AC.createGain(); env(g, t, 0.005, 0.9, 0.5); n.connect(lp).connect(g).connect(out); n.start(t, Math.random()); n.stop(t + 0.6);
+  const o = AC.createOscillator(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(38, t + 0.35); const g2 = AC.createGain(); env(g2, t, 0.004, 0.8, 0.4); o.connect(g2).connect(out); o.start(t); o.stop(t + 0.45);
+}
+// host tells everyone who died and how
+function announceDeath(id, type, mpos) {
+  const msg = { t: 'death', id, m: type, mp: mpos ? [mpos.x, mpos.y, mpos.z] : null };
+  if (net.mode === 'host') broadcast(msg); playDeath(id, type, msg.mp);
+}
+function playDeath(id, type, mp) {
+  const mpos = mp ? new V3().fromArray(mp) : null;
+  if (id === net.myId) { camera.getWorldPosition(_c); if (type !== 'water') addPool(_c, 0.7); return; } // your own view is the jumpscare
+  const a = avatars[id]; if (!a) return;
+  const corpse = a.root.clone(true); corpse.traverse(o => { if (o.isSprite) o.visible = false; if (o.material && !o.isSprite) o.material = o.material.clone(); });
+  corpse.position.copy(a.root.position); corpse.quaternion.copy(a.root.quaternion); scene.add(corpse);
+  const start = corpse.position.clone(), away = mpos ? new V3(start.x - mpos.x, 0, start.z - mpos.z).normalize() : new V3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+  if (type === 'shadow') corpse.traverse(o => { if (o.material?.color) { o.material.color.set(0x050505); o.material.emissive?.set(0x000000); } });
+  gore.list.push({ type, corpse, head: corpse.children[0], start, mpos, away, t: 0, vy: 0, done: false, down: false });
+  playGore(start, type === 'water' ? 'splash' : type === 'crawler' || type === 'hollow' ? 'tear' : 'crunch');
+}
+function layDown(e, face) { e.corpse.rotation.set(face ? 1.45 : 0, e.corpse.rotation.y, face ? 0 : (Math.random() < 0.5 ? 1.5 : -1.5)); }
+function fallTo(e, dt) { const fy = floorBelow(e.corpse.position) + 0.13; if (e.corpse.position.y > fy) { e.vy -= 9.8 * dt; e.corpse.position.y = Math.max(fy, e.corpse.position.y + e.vy * dt); if (e.corpse.position.y === fy && !e.landed) { e.landed = true; return true; } } return false; }
+function updateGore(dt) {
+  if (!gore.list.length && !gore.drops.length && !gore.decals.length) return;
+  for (const e of gore.list) {
+    e.t += dt; const t = e.t, c = e.corpse;
+    if (e.type === 'stalker') { // lifted by the head, shaken, head torn off
+      if (t < 0.25) c.position.y = e.start.y + t / 0.25 * 0.8;
+      else if (t < 1.0) { c.position.x = e.start.x + (Math.random() - 0.5) * 0.08; c.position.z = e.start.z + (Math.random() - 0.5) * 0.08; c.rotation.z = (Math.random() - 0.5) * 0.4; }
+      else { if (!e.down) { e.down = true; c.remove(e.head); scene.add(e.head); e.head.position.copy(c.position); e.hv = new V3((Math.random() - 0.5) * 2, 3, (Math.random() - 0.5) * 2); spray(c.position, 80, 3.5, 0.9); playGore(c.position, 'crunch'); layDown(e); }
+        if (t < 2.2) spray(c.position.clone().add(new V3(0, 0.05, 0)), 3, 2.2, 0.95);
+        if (fallTo(e, dt)) { addPool(c.position, 1.1); spray(c.position, 40, 1.5, 0.6); }
+        if (e.head.parent === scene) { const hy = floorBelow(e.head.position) + 0.12; if (e.head.position.y > hy || e.hv.y > 0) { e.hv.y -= 9.8 * dt; e.head.position.addScaledVector(e.hv, dt); e.head.rotation.x += dt * 8; if (e.head.position.y <= hy) { e.head.position.y = hy; e.hv.set(0, 0, 0); addPool(e.head.position, 0.45); } } } }
+    } else if (e.type === 'crawler') { // yanked to the floor and dragged away, leaving a trail
+      if (t < 0.3) { if (!e.down) { e.down = true; layDown(e, true); } c.position.y = lerp(e.start.y, floorBelow(c.position) + 0.13, t / 0.3); }
+      else if (t < 1.8) { const dir = e.mpos ? new V3(e.mpos.x - e.start.x, 0, e.mpos.z - e.start.z).normalize() : e.away.clone().negate(); c.position.addScaledVector(dir, dt * 1.6); c.position.y = floorBelow(c.position) + 0.13; c.rotation.y += Math.sin(t * 25) * 0.04; e.trail = (e.trail || 0) + dt; if (e.trail > 0.12) { e.trail = 0; addPool(c.position, 0.32, 3); } if (Math.random() < 0.4) spray(c.position, 4, 1.5, 0.7); }
+      else if (!e.landed) { e.landed = true; addPool(c.position, 0.9); }
+    } else if (e.type === 'hollow') { // pulled in, crushed into a red mist
+      if (t < 1.1) { const tgt = e.mpos ? e.mpos.clone().setY(e.start.y) : e.start; c.position.lerpVectors(e.start, tgt, Math.min(1, t / 1.1) * 0.7); c.rotation.y += dt * 12; c.scale.setScalar(1 - t / 1.1 * 0.55); }
+      else if (!e.down) { e.down = true; c.visible = false; spray(c.position, 140, 4.5, 0.5); addPool(c.position, 1.3); playGore(c.position, 'crunch'); }
+    } else if (e.type === 'shadow') { // swallowed black, thrown into the sky, blood rains down
+      if (t < 1.0) c.position.y = e.start.y + t * t * 6;
+      else if (t < 2.4) { if (!e.down) { e.down = true; spray(c.position, 80, 3, 0.4); } c.position.addScaledVector(e.away, dt * 3); c.rotation.x += dt * 6; if (Math.random() < 0.8) spray(new V3(e.start.x + (Math.random() - 0.5) * 3, e.start.y + 4, e.start.z + (Math.random() - 0.5) * 3), 2, 0.5, 0.1); }
+      else { if (!e.laid) { e.laid = true; layDown(e); e.vy = -4; } if (fallTo(e, dt)) { spray(c.position, 80, 3, 0.7); addPool(c.position, 1.2); playGore(c.position, 'crunch'); } }
+    } else if (e.type === 'neighbor') { // one huge punch, then crushed flat
+      if (t < 0.35) { c.position.addScaledVector(e.away, dt * 6); c.position.y = e.start.y + Math.sin(t / 0.35 * Math.PI) * 0.6; }
+      else if (t < 0.6) { if (!e.down) { e.down = true; layDown(e); e.vy = -2; } fallTo(e, dt); }
+      else if (!e.flat) { e.flat = true; c.scale.set(1.5, 0.25, 1.5); c.position.y = floorBelow(c.position) + 0.04; const p = c.position.clone(); for (let i = 0; i < 100; i++) spray(p, 1, 4, 0.08); addPool(p, 1.6, 0.8); playGore(p, 'crunch'); }
+    } else if (e.type === 'water') { // dragged under
+      c.position.y = e.start.y - t * 0.7; c.rotation.z = Math.sin(t * 6) * 0.3; if (t > 3) c.visible = false;
+    } else { if (!e.down) { e.down = true; layDown(e); spray(c.position, 100, 3, 0.7); } if (fallTo(e, dt)) addPool(c.position, 1); }
+    if (t > 14) { c.position.y -= dt * 0.3; if (e.head?.parent === scene) e.head.position.y -= dt * 0.3; }
+    if (t > 17) e.done = true;
+  }
+  gore.list = gore.list.filter(e => { if (e.done) { scene.remove(e.corpse); if (e.head?.parent === scene) scene.remove(e.head); } return !e.done; });
+  // blood drops: fly, then stick to whatever they hit (floors and walls)
+  if (gore.inst) {
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), up = new V3(0, 1, 0); let k = 0;
+    gore.drops = gore.drops.filter(d => (d.life -= dt) > 0);
+    for (const d of gore.drops) {
+      if (!d.stuck) { d.v.y -= 9.8 * dt; d.p.addScaledVector(d.v, dt); const sd = sdScene(d.p, _N, 0.3); if (sd < 0.015) { d.stuck = true; d.p.addScaledVector(_N, 0.012 - sd); d.n.copy(_N); } }
+      const f = Math.min(1, d.life / 3); q.setFromUnitVectors(up, d.n); if (d.stuck) sc.set(d.s * 2.4, d.s * 0.25, d.s * 2.4).multiplyScalar(f); else sc.set(d.s * 0.7, d.s * 1.4, d.s * 0.7);
+      m4.compose(d.p, q, sc); gore.inst.setMatrixAt(k++, m4);
+    }
+    gore.inst.count = k; gore.inst.instanceMatrix.needsUpdate = true;
+  }
+  for (const d of gore.decals) { d.t += dt; d.life -= dt; d.m.scale.setScalar(d.r * Math.min(1, d.t / d.grow)); if (d.life < 3) d.m.material.opacity = Math.max(0, d.life / 3); }
+  gore.decals = gore.decals.filter(d => { if (d.life > 0) return true; scene.remove(d.m); d.m.geometry.dispose(); d.m.material.dispose(); return false; });
+}
+function clearGore() { for (const e of gore.list) { scene.remove(e.corpse); if (e.head?.parent === scene) scene.remove(e.head); } for (const d of gore.decals) { scene.remove(d.m); d.m.geometry.dispose(); d.m.material.dispose(); } gore.list = []; gore.decals = []; gore.drops = []; }
 function updateScare(dt) {
   if (me.state === 'cutscene' || me.state === 'escaped') return;
-  if (me.state === 'alive') { fade.material.opacity = Math.max(0, fade.material.opacity - dt * 1.5); return; }
+  if (me.state === 'alive') { fade.material.opacity = Math.max(0, fade.material.opacity - dt * 1.5); bloodOverlay.material.opacity = Math.max(0, bloodOverlay.material.opacity - dt * 2); return; }
   me.scareT += dt; const t = me.scareT;
+  if (me.scareType !== 'water' && t > 0.95) { if (!me.goreHit) { me.goreHit = true; bloodOverlay.rotation.z = Math.random() * 6; playGore(null, me.scareType === 'crawler' || me.scareType === 'hollow' ? 'tear' : 'crunch'); for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 1, 250); } bloodOverlay.material.opacity = Math.min(0.95, (t - 0.95) * 6); }
   if (me.scareObj) { me.scareObj.position.x = (Math.random() - 0.5) * 0.03; me.scareObj.position.y = (Math.random() - 0.5) * 0.03 - (me.scareType === 'stalker' ? 0.05 : 0); me.scareObj.position.z = -0.42 + Math.min(t, 0.3) * 0.25; }
   fade.material.color.set(t < 1.3 ? 0x550000 : 0x000000); fade.material.opacity = t < 1.3 ? 0.25 + Math.random() * 0.2 : Math.min(1, (t - 1.3) * 3);
   if (t > 1.3 && !me.scareMsg) { me.scareMsg = true; if (me.scareObj) { camera.remove(me.scareObj); me.scareObj = null; } showMsg('CAUGHT BY\n' + MONSTER_DEFS[me.scareType].name.toUpperCase(), 3.5); }
@@ -1730,7 +1831,7 @@ function onHostData(c, d) {
   else if (d.t === 'noise') noises.push({ p: new V3().fromArray(d.p), r: clamp(+d.r || 5, 1, 25), age: 0 });
   else if (d.t === 'meow') { const v = new V3().fromArray(d.p); playMeow(v); noises.push({ p: v, r: 22, age: 0 }); broadcast({ t: 'meow', p: d.p, from: c.peer }, c); }
   else if (d.t === 'escaped') winRound();
-  else if (d.t === 'selfCaught' && p && !p.ghost && level.phase === 'play') { p.ghost = true; p.ghostUntil = performance.now() + 6500; level.lives--; lastWrist = ''; if (level.lives <= 0) loseRound(); }
+  else if (d.t === 'selfCaught' && p && !p.ghost && level.phase === 'play') { p.ghost = true; p.ghostUntil = performance.now() + 6500; level.lives--; lastWrist = ''; announceDeath(c.peer, String(d.m || 'stalker'), level.watcher?.head ? level.watcher.head.getWorldPosition(new V3()) : null); if (level.lives <= 0) loseRound(); }
 }
 function onClientData(d) {
   if (d.t === 'kicked') return gotKicked(!!d.ban);
@@ -1740,6 +1841,7 @@ function onClientData(d) {
   if (d.t === 'init') { net.myId = d.id; newRound(d.seed, d.lvl | 0); level.lives = d.lives ?? TEAM_LIVES; if (!net.ready) { net.ready = true; setStatus('Joined room ' + net.code + '.'); enableStart(); } }
   else if (d.t === 'state') applyState(d);
   else if (d.t === 'caught') doCaught(d.m);
+  else if (d.t === 'death') playDeath(String(d.id), String(d.m), d.mp);
   else if (d.t === 'win') { level.phase = 'win'; showWin(); }
   else if (d.t === 'meow') playMeow(new V3().fromArray(d.p));
   else if (d.t === 'fuseOn') onFuseOn(d.i);
@@ -1936,6 +2038,7 @@ function hostMonsters(dt) {
       if (Math.hypot(hp.x - m.pos.x, hp.z - m.pos.z) < def.reach && hp.y - groundH(hp.x, hp.z) < def.reachH) {
         m.cd = 4; p.ghost = true; p.ghostUntil = now + 6500; level.lives--; lastWrist = '';
         if (id === net.myId) doCaught(m.type); else net.conns.find(c => c.peer === id)?.send({ t: 'caught', m: m.type });
+        announceDeath(id, m.type, m.pos);
         m.goalCell = null; m.state = 'wander'; m.timer = 0;
         if (level.lives <= 0) loseRound(); break;
       }
@@ -2078,7 +2181,7 @@ function tick() {
   // lamps flicker
   for (const l of level.lamps) { const v = vnoise(performance.now() / 120 + l.ph, 0, 0); l.mesh.material.color.setScalar(v > 0.55 ? 1 : v > 0.45 ? 0.3 : 0.05); }
   if (net.mode !== 'client' && gameStarted) hostMonsters(dt);
-  updateVrMenu(dt); updateModPanel(dt); updateWinPanel(dt); updateVoicePanel(dt); if (inVR) voiceButtons(); voiceTick(dt);
+  updateVrMenu(dt); updateModPanel(dt); updateWinPanel(dt); updateVoicePanel(dt); if (inVR) voiceButtons(); voiceTick(dt); updateGore(dt);
   animateMonsters(dt);
   if (gameStarted) netTick(dt); updateAvatars(dt); drawWrist();
   // dread
