@@ -659,6 +659,160 @@ function updateMirror() {
   P.glass.visible = P.shine.visible = true; for (const [o, v] of camKids) o.visible = v;
 }
 const inLobbyNow = () => level?.kind === 'lobby';
+// ======================= PHOTO CAMERA (lobby): grab it, take photos with friends =======================
+// grip near the stand = pick up / put back, trigger on that hand = photo, press that thumbstick = selfie / back lens
+// desktop: C = pick up / put back, P = photo, G = selfie. Other players see the camera in your paw and the flash.
+const PHOTO_KEY = 'pawed_photos', PHOTO_MAX = 9;
+const pcam = { standPos: null, standG: null, mesh: null, held: null, selfie: false, rt: null, photoRT: null, cam: null, wallTex: null, wallCv: null, photos: [], btn: {}, frame: 0, flashT: 0, count: 0, remote: {} };
+try { pcam.photos = JSON.parse(localStorage.getItem(PHOTO_KEY) || '[]').slice(-PHOTO_MAX); } catch (e) { pcam.photos = []; }
+function makeCameraMesh(local) {
+  const g = new THREE.Group(), pinkM = new THREE.MeshLambertMaterial({ color: 0xff8fc7 }), darkM = new THREE.MeshLambertMaterial({ color: 0x2a2233 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.06), pinkM); g.add(body);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.152, 0.022, 0.062), new THREE.MeshLambertMaterial({ color: 0xffffff })); stripe.position.y = -0.02; g.add(stripe);
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.03, 20), darkM); ring.rotation.x = Math.PI / 2; ring.position.z = -0.042; g.add(ring);
+  const glass = new THREE.Mesh(new THREE.CircleGeometry(0.025, 20), new THREE.MeshBasicMaterial({ color: 0x3a6cff })); glass.position.z = -0.0575; glass.rotation.y = Math.PI; g.add(glass);
+  const glint = new THREE.Mesh(new THREE.CircleGeometry(0.007, 10), new THREE.MeshBasicMaterial({ color: 0xffffff })); glint.position.set(0.009, 0.009, -0.058); glint.rotation.y = Math.PI; g.add(glint);
+  for (const s of [-1, 1]) { // cat ears
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.05, 4), pinkM); ear.position.set(s * 0.045, 0.072, 0); ear.rotation.set(0, Math.PI / 4, -s * 0.3); g.add(ear);
+    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.032, 4), M.pink); inner.position.set(s * 0.044, 0.068, -0.012); inner.rotation.copy(ear.rotation); g.add(inner);
+  }
+  const shutter = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 12), new THREE.MeshLambertMaterial({ color: 0xffd93d })); shutter.position.set(0.05, 0.054, 0.008); g.add(shutter);
+  const flashM = new THREE.MeshBasicMaterial({ color: 0xdddddd }), flash = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.016, 0.004), flashM); flash.position.set(-0.048, 0.03, -0.031); g.add(flash);
+  const selfieLens = new THREE.Mesh(new THREE.CircleGeometry(0.006, 10), new THREE.MeshBasicMaterial({ color: 0x111111 })); selfieLens.position.set(0, 0.043, 0.0305); g.add(selfieLens);
+  const screenM = new THREE.MeshBasicMaterial({ color: local ? 0xffffff : 0x111418 });
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.112, 0.075), screenM); screen.position.set(0, -0.004, 0.0305); g.add(screen);
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+  glow.position.set(-0.048, 0.03, -0.045); glow.rotation.y = Math.PI; g.add(glow);
+  return { g, screen, screenM, flashM, glow };
+}
+function buildPhotoCorner(G) {
+  // stand with the camera on it, right of the mirror
+  const S = new THREE.Group(); S.position.set(1.9, 0, -0.75); G.add(S); pcam.standG = S;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 1.0, 14), new THREE.MeshLambertMaterial({ color: 0x7c6cff })); post.position.y = 0.5; S.add(post);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 20), new THREE.MeshLambertMaterial({ color: 0xffd93d })); top.position.y = 1.02; S.add(top);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.28, 0.05, 20), new THREE.MeshLambertMaterial({ color: 0xff5e7e })); base.position.y = 0.025; S.add(base);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.3), new THREE.MeshBasicMaterial({ transparent: true, map: canvasTex(512, 248, (c, w, h) => {
+    c.fillStyle = '#ffffff'; c.beginPath(); c.roundRect(4, 4, w - 8, h - 8, 30); c.fill(); c.strokeStyle = '#ff5e7e'; c.lineWidth = 8; c.stroke();
+    c.fillStyle = '#ff5e7e'; c.font = 'bold 54px sans-serif'; c.textAlign = 'center'; c.fillText('PHOTO CAMERA', w / 2, 70);
+    c.fillStyle = '#4a3a5e'; c.font = 'bold 30px sans-serif'; c.fillText('GRIP: pick up / put back', w / 2, 122); c.fillText('TRIGGER: take a photo', w / 2, 164); c.fillText('PRESS STICK: selfie', w / 2, 206);
+  }) })); sign.position.set(0, 1.42, 0); S.add(sign);
+  addBox(new V3(1.9 - 0.2, 0, -0.75 - 0.2), new V3(1.9 + 0.2, 1.04, -0.75 + 0.2));
+  pcam.standPos = new V3(1.9, 1.1, -0.75);
+  if (!pcam.rt) { pcam.rt = new THREE.WebGLRenderTarget(320, 214); pcam.rt.texture.colorSpace = THREE.SRGBColorSpace; pcam.photoRT = new THREE.WebGLRenderTarget(1200, 800); pcam.photoRT.texture.colorSpace = THREE.SRGBColorSpace; pcam.cam = new THREE.PerspectiveCamera(62, 1.5, 0.03, 80); pcam.cam.layers.enable(MIRROR_LAYER); }
+  pcam.mesh = makeCameraMesh(true); pcam.mesh.screenM.map = pcam.rt.texture; pcam.held = null; restCamera();
+  // photo wall: your last 9 photos
+  const wc = pcam.wallCv = document.createElement('canvas'); wc.width = 1024; wc.height = 900; pcam.wallTex = new THREE.CanvasTexture(wc); pcam.wallTex.colorSpace = THREE.SRGBColorSpace;
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.02), new THREE.MeshBasicMaterial({ map: pcam.wallTex })); wall.position.set(3.75, 1.55, -1.1); G.add(wall);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(2.42, 2.14, 0.06), new THREE.MeshLambertMaterial({ color: 0xffd93d })); back.position.set(3.75, 1.55, -1.14); G.add(back);
+  for (const sx of [-1, 1]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.08), new THREE.MeshLambertMaterial({ color: 0x7c6cff })); leg.position.set(3.75 + sx * 1.0, 0.25, -1.14); G.add(leg); }
+  addBox(new V3(2.5, 0, -1.2), new V3(5.0, 2.7, -1.05));
+  drawPhotoWall();
+}
+function restCamera() { const m = pcam.mesh; if (!m || !pcam.standG) return; scene.remove(m.g); pcam.standG.add(m.g); m.g.position.set(0, 1.1, 0); m.g.rotation.set(0, Math.PI, 0); m.g.scale.setScalar(1.3); }
+function drawPhotoWall() {
+  const c = pcam.wallCv.getContext('2d'), W = 1024, H = 900; c.fillStyle = '#fff6e8'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#ff5e7e'; c.font = 'bold 62px sans-serif'; c.textAlign = 'center'; c.fillText('📸 MY PHOTOS', W / 2, 72);
+  const list = pcam.photos.slice().reverse(), cw = 300, ch = 238;
+  for (let i = 0; i < 9; i++) {
+    const x = 37 + (i % 3) * (cw + 25), y = 104 + Math.floor(i / 3) * (ch + 21), rot = ((i * 37) % 7 - 3) * 0.012;
+    c.save(); c.translate(x + cw / 2, y + ch / 2); c.rotate(rot); c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(-cw / 2 + 6, -ch / 2 + 6, cw, ch);
+    c.fillStyle = '#ffffff'; c.fillRect(-cw / 2, -ch / 2, cw, ch);
+    if (list[i]?.img) c.drawImage(list[i].img, -cw / 2 + 12, -ch / 2 + 12, cw - 24, (cw - 24) / 1.5);
+    else { c.fillStyle = '#eee4f4'; c.fillRect(-cw / 2 + 12, -ch / 2 + 12, cw - 24, (cw - 24) / 1.5); c.fillStyle = '#b9a8c9'; c.font = 'bold 26px sans-serif'; c.fillText(i === 0 && !list.length ? 'TAKE A PHOTO!' : '', 0, -8); }
+    c.fillStyle = '#7a6a8e'; c.font = '20px sans-serif'; c.fillText(list[i]?.d || '', 0, ch / 2 - 18); c.restore();
+  }
+  pcam.wallTex.needsUpdate = true;
+}
+// load photo images once (they are saved as small jpegs)
+function loadPhotoImgs() { let left = 0; for (const p of pcam.photos) if (!p.img && p.src) { left++; const im = new Image(); im.onload = () => { p.img = im; if (--left === 0 && pcam.wallCv) drawPhotoWall(); }; im.src = p.src; } }
+loadPhotoImgs();
+const _pq = new THREE.Quaternion(), _pp = new V3(), _poff = new V3(0, 0.035, -0.075);
+function heldPaw() { return pcam.held === 'l' ? lPaw : rPaw; }
+function camInput() {
+  if (!pcam.mesh || !lPaw) return;
+  if (!inLobbyNow() || me.state !== 'alive') { if (pcam.held) dropCamera(); return; }
+  const inVR = renderer.xr.isPresenting;
+  if (inVR) for (const [side, paw, hk] of [['left', lPaw, 'l'], ['right', rPaw, 'r']]) {
+    const gp = hands[side]?.gp; if (!gp) continue; const b = pcam.btn[hk] ||= {};
+    const gr = !!gp.buttons[1]?.pressed, st = !!gp.buttons[3]?.pressed;
+    if (gr && !b.gr) { if (pcam.held === hk) dropCamera(); else if (!pcam.held && paw.position.distanceTo(pcam.standPos) < 0.45) grabCamera(hk); }
+    if (st && !b.st && pcam.held === hk) flipCamera();
+    b.gr = gr; b.st = st;
+  } else {
+    const b = pcam.btn.k ||= {};
+    if (keys.KeyC && !b.c) { if (pcam.held) dropCamera(); else grabCamera('r'); }
+    if (keys.KeyP && !b.p && pcam.held) camSnap();
+    if (keys.KeyG && !b.g && pcam.held) flipCamera();
+    b.c = !!keys.KeyC; b.p = !!keys.KeyP; b.g = !!keys.KeyG;
+  }
+}
+function grabCamera(hk) { pcam.held = hk; const m = pcam.mesh; m.g.parent?.remove(m.g); scene.add(m.g); m.g.scale.setScalar(1); pcam.selfie = false; const h = hands[hk === 'l' ? 'left' : 'right']; if (h) pulse(h, 0.6, 60); showMsg('CAMERA!\nTRIGGER: photo\nPRESS STICK: selfie\nGRIP: put it back', 4, '#ff8fc7'); }
+function dropCamera() { pcam.held = null; restCamera(); }
+function flipCamera() { pcam.selfie = !pcam.selfie; showMsg(pcam.selfie ? 'SELFIE MODE' : 'NORMAL MODE', 1.2, '#ff8fc7'); }
+function placeCameraCam(m) {
+  // lens position + direction: front lens looks out (-z), selfie lens looks back at you (+z)
+  pcam.cam.position.copy(m.g.position).add(new V3(0, pcam.selfie ? 0.043 : 0, pcam.selfie ? 0.04 : -0.07).applyQuaternion(m.g.quaternion));
+  pcam.cam.quaternion.copy(m.g.quaternion); if (pcam.selfie) pcam.cam.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), Math.PI));
+  const fov = pcam.selfie ? 78 : 62; if (pcam.cam.fov !== fov) { pcam.cam.fov = fov; pcam.cam.updateProjectionMatrix(); }
+  pcam.cam.updateMatrixWorld();
+}
+function renderCam(target) {
+  const a = mirrorSelf(), wasVis = a.root.visible; camera.getWorldPosition(_me); camera.getWorldQuaternion(_mq);
+  const e = new THREE.Euler().setFromQuaternion(_mq, 'YXZ'); a.root.position.copy(_me); a.root.rotation.set(0, e.y, 0); a.head.rotation.x = clamp(e.x, -0.8, 0.8); a.root.visible = true;
+  const camKids = camera.children.map(o => [o, o.visible]); for (const [o] of camKids) o.visible = false; pcam.mesh.g.visible = false;
+  const xrOn = renderer.xr.enabled, oldRT = renderer.getRenderTarget();
+  renderer.xr.enabled = false; renderer.setRenderTarget(target); renderer.clear(); renderer.render(scene, pcam.cam); renderer.setRenderTarget(oldRT); renderer.xr.enabled = xrOn;
+  for (const [o, v] of camKids) o.visible = v; pcam.mesh.g.visible = true; a.root.visible = wasVis;
+}
+function updateCamera(dt) {
+  camInput();
+  const m = pcam.mesh; if (!m) return;
+  pcam.flashT = Math.max(0, pcam.flashT - dt * 3); m.glow.material.opacity = pcam.flashT; m.flashM.color.setScalar(0.85 + pcam.flashT * 0.15);
+  if (!pcam.held) return;
+  const paw = heldPaw(); paw.getWorldQuaternion(_pq); paw.getWorldPosition(_pp);
+  m.g.quaternion.copy(_pq); m.g.position.copy(_pp).add(_poff.clone().applyQuaternion(_pq));
+  if ((pcam.frame++ & 1) === 0) { pcam.cam.aspect = 1.5; pcam.cam.updateProjectionMatrix(); placeCameraCam(m); renderCam(pcam.rt); }
+}
+function shutterSound(vol = 1) {
+  if (!AC) return; const t = AC.currentTime;
+  for (const [dt, f] of [[0, 2600], [0.07, 1800]]) { const n = noiseSrc(), bp = AC.createBiquadFilter(), g = AC.createGain(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 1.4; env(g, t + dt, 0.001, 0.5 * vol, 0.05); n.connect(bp).connect(g).connect(sfxOut); n.start(t + dt); n.stop(t + dt + 0.08); }
+}
+function camSnap() {
+  const m = pcam.mesh; if (!m || !pcam.held) return;
+  pcam.flashT = 1; pcam.count++; shutterSound(1); const h = hands[pcam.held === 'l' ? 'left' : 'right']; if (h) pulse(h, 0.8, 80);
+  placeCameraCam(m); renderCam(pcam.photoRT);
+  const W = 1200, H = 800, px = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(pcam.photoRT, 0, 0, W, H, px);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d'), id = c.createImageData(W, H);
+  for (let y = 0; y < H; y++) id.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+  c.putImageData(id, 0, 0);
+  // polaroid frame
+  const P = document.createElement('canvas'); P.width = W + 80; P.height = H + 200; const pc = P.getContext('2d');
+  pc.fillStyle = '#ffffff'; pc.fillRect(0, 0, P.width, P.height); pc.drawImage(cv, 40, 40);
+  const d = new Date(), ds = d.toLocaleDateString('nl-NL') + ' ' + d.toTimeString().slice(0, 5);
+  pc.fillStyle = '#ff5e7e'; pc.font = 'bold 64px sans-serif'; pc.textAlign = 'left'; pc.fillText('PAWED 🐾', 50, H + 130); pc.fillStyle = '#7a6a8e'; pc.font = '40px sans-serif'; pc.textAlign = 'right'; pc.fillText(ds, W + 30, H + 130);
+  // small copy for the photo wall (saved on this device)
+  const sm = document.createElement('canvas'); sm.width = 360; sm.height = 240; sm.getContext('2d').drawImage(cv, 0, 0, 360, 240);
+  const src = sm.toDataURL('image/jpeg', 0.78), im = new Image(); im.src = src;
+  const entry = { src, d: ds, img: null }; im.onload = () => { entry.img = im; drawPhotoWall(); };
+  pcam.photos.push(entry); while (pcam.photos.length > PHOTO_MAX) pcam.photos.shift();
+  const save = () => localStorage.setItem(PHOTO_KEY, JSON.stringify(pcam.photos.map(p => ({ src: p.src, d: p.d }))));
+  try { save(); } catch (e) { while (pcam.photos.length > 1) { pcam.photos.shift(); try { save(); break; } catch (e2) {} } }
+  if (!renderer.xr.isPresenting) { const a = document.createElement('a'); a.href = P.toDataURL('image/jpeg', 0.92); a.download = 'PAWED-photo-' + d.getTime() + '.jpg'; a.click(); showMsg('PHOTO SAVED!\n(downloaded + on the photo wall)', 2.5, '#ff8fc7'); }
+  else showMsg('📸 PHOTO!\nIt is on the photo wall', 2, '#ff8fc7');
+}
+// other players' cameras
+function updateRemoteCams(dt) {
+  const seen = {};
+  for (const id in players) {
+    if (id === net.myId) continue; const p = players[id], a = avatars[id]; if (!a || !p.cm || p.ghost || p.inv || !inLobbyNow()) continue; seen[id] = 1;
+    let r = pcam.remote[id]; if (!r) { r = pcam.remote[id] = makeCameraMesh(false); r.cf = p.cf; r.ft = 0; scene.add(r.g); }
+    const paw = p.cm[0] === 1 ? a.lp : a.rp; r.g.quaternion.set(p.cm[1], p.cm[2], p.cm[3], p.cm[4]); r.g.position.copy(paw.position).add(_poff.clone().applyQuaternion(r.g.quaternion));
+    if (p.cf !== r.cf) { r.cf = p.cf; r.ft = 1; camera.getWorldPosition(_c); const dd = _c.distanceTo(r.g.position); if (dd < 15) shutterSound(clamp(1.5 / Math.max(1, dd), 0.1, 1)); }
+    r.ft = Math.max(0, r.ft - dt * 3); r.glow.material.opacity = r.ft; r.flashM.color.setScalar(0.85 + r.ft * 0.15);
+  }
+  for (const id in pcam.remote) if (!seen[id]) { scene.remove(pcam.remote[id].g); delete pcam.remote[id]; }
+}
+function camPose() { if (!pcam.held || !pcam.mesh) return 0; const q = pcam.mesh.g.quaternion; return [pcam.held === 'l' ? 1 : 2, ...[q.x, q.y, q.z, q.w].map(v => Math.round(v * 1000) / 1000)]; }
 function buildLobby(seed) {
   const G = new THREE.Group(); scene.add(G);
   const R = 14;
@@ -714,8 +868,8 @@ function buildLobby(seed) {
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd34d, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); glow.scale.set(1.6, 1.6, 1); glow.position.copy(crown.position); G.add(glow);
   const throne = new THREE.Group(); const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 0.7), new THREE.MeshLambertMaterial({ color: 0xc0182c })); seat.position.y = 0.22; throne.add(seat); const tb = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.5, 0.8), gold); tb.position.set(-0.35, 0.75, 0); throne.add(tb); throne.position.set(OX - OD + 0.5, 0, 0.75); G.add(throne);
   const welcome = textPlane('WELCOME, OWNER', 1.4, 0.25, '#5a3a00', 'bold 80px sans-serif'); welcome.position.set(OX - OD + 0.12, 1.9, 0); welcome.rotation.y = Math.PI / 2; G.add(welcome);
-  buildComputer(G); buildShop(G); buildBundles(G); buildMirror(G);
-  L.dispose = () => { term.obj = null; shopObj = null; bundleObj = null; mirror.plane = null; if (mirror.self) { scene.remove(mirror.self.root); mirror.self = null; mirror.selfKey = ''; } };
+  buildComputer(G); buildShop(G); buildBundles(G); buildMirror(G); buildPhotoCorner(G);
+  L.dispose = () => { term.obj = null; shopObj = null; bundleObj = null; mirror.plane = null; if (pcam.mesh) scene.remove(pcam.mesh.g); pcam.mesh = null; pcam.held = null; pcam.standG = null; if (mirror.self) { scene.remove(mirror.self.root); mirror.self = null; mirror.selfKey = ''; } };
   let t = 0, gateUp = 0, crownCd = 0;
   L.update = dt => {
     t += dt; updateComputer(dt); updateShop(dt); updateBundles(dt);
@@ -1864,11 +2018,11 @@ function vrLocomotion(dt) {
   // buttons
   const r = hands.right, l = hands.left;
   if (r?.gp) {
-    const tr = r.gp.buttons[0]?.pressed; if (tr && !r.btn[0]) toggleFlash(); r.btn[0] = tr;
+    const tr = r.gp.buttons[0]?.pressed; if (tr && !r.btn[0]) { if (pcam.held === 'r') camSnap(); else toggleFlash(); } r.btn[0] = tr;
     const ax = r.gp.axes[2] ?? 0; if (Math.abs(ax) > 0.7 && snapReady) { snapTurn(-Math.sign(ax) * Math.PI / 4); snapReady = false; } if (Math.abs(ax) < 0.3) snapReady = true;
   }
   if (l?.gp) {
-    const tr = l.gp.buttons[0]?.pressed; if (tr && !l.btn[0]) meow(); l.btn[0] = tr;
+    const tr = l.gp.buttons[0]?.pressed; if (tr && !l.btn[0]) { if (pcam.held === 'l') camSnap(); else meow(); } l.btn[0] = tr;
     // easy mode: left stick walks (in the direction you look), on top of arm movement
     const sx = l.gp.axes[2] ?? 0, sy = l.gp.axes[3] ?? 0;
     if (Math.hypot(sx, sy) > 0.15 && !me.wasContact) {
@@ -2301,7 +2455,7 @@ function onHostData(c, d) {
   else if (d.t === 'profile' && p) { p.name = String(d.name).slice(0, 12); if (/^#[0-9a-f]{6}$/i.test(d.color)) p.color = d.color; p.uc = !!d.uc && (p.gold || p.admin); p.inv = !!d.inv && (p.gold || p.admin); p.cos = cleanCos(d.cos, p); p.nt = d.nt !== false; }
   else if (d.t === 'own' && p?.gold) ownerAction(d.a, String(d.id || ''), d.p);
   else if (d.t === 'nextLevel' && p?.gold) goNextLevel();
-  else if (d.t === 'pose' && p) Object.assign(p, { h: d.h, hq: d.hq, lh: d.lh, rh: d.rh, fd: d.fd, fl: d.fl, ghost: d.g });
+  else if (d.t === 'pose' && p) Object.assign(p, { h: d.h, hq: d.hq, lh: d.lh, rh: d.rh, fd: d.fd, fl: d.fl, ghost: d.g, cm: Array.isArray(d.cm) && d.cm.length === 5 ? d.cm.map(Number) : 0, cf: d.cf | 0 });
   else if (d.t === 'fuse') activateFuse(d.i | 0);
   else if (d.t === 'noise') noises.push({ p: new V3().fromArray(d.p), r: clamp(+d.r || 5, 1, 25), age: 0 });
   else if (d.t === 'meow') { const v = new V3().fromArray(d.p); playMeow(v); noises.push({ p: v, r: 22, age: 0 }); broadcast({ t: 'meow', p: d.p, from: c.peer }, c); }
@@ -2341,14 +2495,14 @@ function applyState(d) {
 function localPose() {
   camera.getWorldPosition(_c); const hq = camera.getWorldQuaternion(new THREE.Quaternion()), fd = new V3(0, -0.025, -1).applyQuaternion(rPaw.getWorldQuaternion(new THREE.Quaternion()));
   const r = a => a.map(v => Math.round(v * 1000) / 1000);
-  return { h: r(_c.toArray()), hq: r(hq.toArray()), lh: r(lPaw.position.toArray()), rh: r(rPaw.position.toArray()), fd: r(fd.toArray()), fl: me.flash, g: me.state === 'dead' || me.state === 'scared' };
+  return { h: r(_c.toArray()), hq: r(hq.toArray()), lh: r(lPaw.position.toArray()), rh: r(rPaw.position.toArray()), fd: r(fd.toArray()), fl: me.flash, g: me.state === 'dead' || me.state === 'scared', cm: camPose(), cf: pcam.count };
 }
 let netT = 0;
 function netTick(dt) {
   netT -= dt; if (netT > 0) return; netT = 1 / 15;
   const pose = localPose();
   if (net.mode === 'client') { send({ t: 'pose', ...pose }); return; }
-  Object.assign(players[net.myId] ||= {}, { gold: me.owner, admin: me.admin && !me.owner, uc: me.uc, inv: me.mods.inv, cos: myCos(), nt: prof.nt, name: me.name, color: me.color, h: pose.h, hq: pose.hq, lh: pose.lh, rh: pose.rh, fd: pose.fd, fl: pose.fl, ghost: pose.g });
+  Object.assign(players[net.myId] ||= {}, { gold: me.owner, admin: me.admin && !me.owner, uc: me.uc, inv: me.mods.inv, cos: myCos(), nt: prof.nt, name: me.name, color: me.color, h: pose.h, hq: pose.hq, lh: pose.lh, rh: pose.rh, fd: pose.fd, fl: pose.fl, ghost: pose.g, cm: pose.cm, cf: pose.cf });
   if (net.mode === 'host' && net.conns.length) {
     const r = v => Math.round(v * 100) / 100;
     const now = performance.now(), bd = {}; for (const id in level.bodies || {}) { const b = level.bodies[id]; if (now >= b.show) bd[id] = [b.p.x, b.p.y, b.p.z, b.by ? 1 : 0].map((v, i) => i < 3 ? Math.round(v * 100) / 100 : v); }
@@ -2876,7 +3030,7 @@ function tick() {
   // lamps flicker
   for (const l of level.lamps) { const v = vnoise(performance.now() / 120 + l.ph, 0, 0); l.mesh.material.color.setScalar(v > 0.55 ? 1 : v > 0.45 ? 0.3 : 0.05); }
   if (net.mode !== 'client' && gameStarted) hostMonsters(dt);
-  updateVrMenu(dt); updateModPanel(dt); updateWinPanel(dt); updateVoicePanel(dt); if (inVR) voiceButtons(); voiceTick(dt); updateFaces(dt); updateGore(dt); updateVote(dt); modeFx(dt); updateCoinRain(dt); carryInput(); updateBodies(dt); if (net.mode !== 'client' && gameStarted) hostBodies(dt);
+  updateVrMenu(dt); updateModPanel(dt); updateWinPanel(dt); updateVoicePanel(dt); if (inVR) voiceButtons(); voiceTick(dt); updateFaces(dt); updateCamera(dt); updateRemoteCams(dt); updateGore(dt); updateVote(dt); modeFx(dt); updateCoinRain(dt); carryInput(); updateBodies(dt); if (net.mode !== 'client' && gameStarted) hostBodies(dt);
   animateMonsters(dt);
   if (gameStarted) netTick(dt); updateAvatars(dt); drawWrist();
   // dread
