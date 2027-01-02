@@ -95,6 +95,70 @@ async function tryAdminKey(pw) {
     if (!(await adminVerify(test, sig))) return false; adminPriv = key; me.admin = true; return true;
   } catch (e) { return false; }
 }
+// ---- one-time admin codes: the owner makes a code, a friend types it at the lobby computer once and becomes an admin.
+// Only the owner's device knows the codes, so the owner must be in the same room. The admin key travels encrypted (ECDH), so the host can't read it.
+const ADMIN_WRAP = {"v":"YPqsN9soMni5g/tm","c":"U1q0IfEnX80FA4BdRrBzAquVk7vO0fLjFUzYHZKcqEl7yBgEPtZngsfGoHVrB9X6o900rKKgA3U8JyU="}; // admin key, locked with the owner key
+let ownerD = null, adminDForOwner = null;
+const OTC_KEY = 'pawed-otc', OTC_CH = 'abcdefghjkmnpqrstuvwxyz23456789';
+function otcList() { try { return JSON.parse(localStorage.getItem(OTC_KEY) || '[]'); } catch (e) { return []; } }
+function otcSave(l) { try { localStorage.setItem(OTC_KEY, JSON.stringify(l.slice(-20))); } catch (e) {} }
+async function unwrapAdminForOwner() { if (adminDForOwner || !ownerD) return adminDForOwner; try { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('pawed-admin-wrap:' + ownerD)); const k = await crypto.subtle.importKey('raw', h, 'AES-GCM', false, ['decrypt']); adminDForOwner = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(ADMIN_WRAP.v) }, k, unb64(ADMIN_WRAP.c))); } catch (e) { adminDForOwner = null; } return adminDForOwner; }
+function makeOneTimeCode() {
+  if (!me.owner) return; const r = crypto.getRandomValues(new Uint8Array(6)); const code = [...r].map(v => OTC_CH[v % OTC_CH.length]).join('');
+  const l = otcList(); l.push(code); otcSave(l); otcShown = code;
+  showMsg('ONE-TIME ADMIN CODE:\n' + code.toUpperCase() + '\nworks ONCE, then never', 12, '#4fb6ff'); if (modPanel) openModPanel();
+}
+let otcShown = '';
+async function tryAdminD(d) {
+  try { const key = await crypto.subtle.importKey('jwk', { ...ADMIN_PUB, d }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    const test = 'admin-check-' + Math.random(), sig = b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(test)));
+    if (!(await adminVerify(test, sig))) return false; adminPriv = key; me.admin = true; return true; } catch (e) { return false; }
+}
+let otcPending = null; // friend side: { code, keys }
+async function redeemOneTimeCode(code) {
+  if (net.mode === 'solo' || !net.peer) return 'room';
+  const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']);
+  const pub = await crypto.subtle.exportKey('jwk', keys.publicKey); otcPending = { code, keys };
+  const msg = { t: 'otc', code, pub: { kty: pub.kty, crv: pub.crv, x: pub.x, y: pub.y } };
+  if (net.mode === 'client') send(msg); else hostOtc(net.myId, msg);
+  return 'sent';
+}
+// host: pass the request to the owner (maybe that's the host itself)
+function hostOtc(fromId, d) {
+  const code = String(d.code || '').slice(0, 12);
+  const reply = r => { if (fromId === net.myId) otcResult(r); else hostSendTo(fromId, r); };
+  const oid = me.owner && fromId !== net.myId ? net.myId : Object.keys(players).find(id => players[id]?.gold && id !== fromId && id !== net.myId);
+  if (!oid) return reply({ t: 'otcRes', ok: false, why: 'owner' });
+  const ask = { t: 'otcAsk', code, pub: d.pub, id: fromId };
+  if (oid === net.myId) ownerOtc(ask).then(r => hostOtcDone(r)); else hostSendTo(oid, ask);
+}
+// owner: check the code (once!), then send the admin key encrypted just for the friend
+async function ownerOtc(ask) {
+  const l = otcList(), i = l.indexOf(String(ask.code)); if (!me.owner || i < 0) return { t: 'otcRes', id: ask.id, ok: false, why: 'code' };
+  const ad = await unwrapAdminForOwner(); if (!ad) return { t: 'otcRes', id: ask.id, ok: false, why: 'owner' };
+  l.splice(i, 1); otcSave(l); if (otcShown === ask.code) otcShown = '';
+  try { const fpub = await crypto.subtle.importKey('jwk', { ...ask.pub, ext: true }, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const mine = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']);
+    const k = await crypto.subtle.deriveKey({ name: 'ECDH', public: fpub }, mine.privateKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12)), ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(ad));
+    const e = await crypto.subtle.exportKey('jwk', mine.publicKey);
+    showMsg('YOUR ONE-TIME CODE WAS USED\n' + (players[ask.id]?.name || 'A cat') + ' IS NOW AN ADMIN', 4, '#4fb6ff'); if (modPanel) openModPanel();
+    return { t: 'otcRes', id: ask.id, ok: true, epub: { kty: e.kty, crv: e.crv, x: e.x, y: e.y }, iv: b64(iv), ct: b64(ct) };
+  } catch (err) { return { t: 'otcRes', id: ask.id, ok: false, why: 'code' }; }
+}
+function hostOtcDone(r) { const id = String(r.id || ''); if (r.ok && players[id]) players[id].admin = true; if (id === net.myId) otcResult(r); else hostSendTo(id, r); }
+// friend: unlock the admin key
+async function otcResult(r) {
+  const p = otcPending; otcPending = null;
+  if (!r.ok || !p) { term.msg = r.why === 'owner' ? 'The OWNER must be in this room.' : 'Wrong or used code.'; termDraw(); showMsg(r.why === 'owner' ? 'THE OWNER MUST BE\nIN THIS ROOM' : 'WRONG OR USED CODE', 2.5, '#ff8a7d'); return; }
+  try { const epub = await crypto.subtle.importKey('jwk', { ...r.epub, ext: true }, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const k = await crypto.subtle.deriveKey({ name: 'ECDH', public: epub }, p.keys.privateKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const d = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(r.iv) }, k, unb64(r.ct)));
+    if (!(await tryAdminD(d))) throw 0; try { localStorage.setItem('pawed-admin-d', d); } catch (e) {}
+    term.msg = 'One-time code accepted! You are an admin.'; termDraw(); showMsg('WELCOME, ADMIN\nPress B for the admin panel', 3, '#4fb6ff');
+  } catch (e) { term.msg = 'Something went wrong. Try a new code.'; termDraw(); }
+}
+try { const ad = localStorage.getItem('pawed-admin-d'); if (ad) tryAdminD(ad).then(ok => { if (ok) termDraw(); }); } catch (e) {}
 const isStaff = () => me.owner || me.admin;
 async function tryOwnerKey(str) {
   try {
@@ -102,7 +166,7 @@ async function tryOwnerKey(str) {
     const key = await crypto.subtle.importKey('jwk', { ...OWNER_PUB, d }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
     const test = 'owner-check-' + Math.random(), sig = b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(test)));
     if (!(await ownerVerify(test, sig))) return false;
-    ownerPriv = key; me.owner = true; return true;
+    ownerPriv = key; me.owner = true; ownerD = d; return true;
   } catch (e) { return false; }
 }
 
@@ -337,7 +401,7 @@ function termDraw() {
     line(''); line('OPTION 1: MIC ON', '#ffd93d'); line('OPTION 2: MIC OFF', '#ffd93d');
     line(''); line('In a game: left X mutes you, left Y opens'); line('the voice menu to mute other cats.');
   } else if (term.mode === 'OWNER') {
-    line(me.owner ? 'You are the owner! Golden name + owner menu (B).' : me.admin ? 'You are an admin! Blue star + admin panel (B).' : 'Type the owner or admin password + ENTER.', me.admin && !me.owner ? '#4fb6ff' : '#ffd93d');
+    line(me.owner ? 'You are the owner! Golden name + owner menu (B).' : me.admin ? 'You are an admin! Blue star + admin panel (B).' : 'Type the owner/admin password or a one-time code + ENTER.', me.admin && !me.owner ? '#4fb6ff' : '#ffd93d');
     if (!me.owner && !me.admin) line('PASSWORD: ' + '*'.repeat(term.input.length) + '_', '#fff');
   }
   g.font = '34px monospace'; L.forEach(([t, c], i) => { g.fillStyle = c; g.fillText(t, 36, 150 + i * 50); });
@@ -365,7 +429,7 @@ function termKey(a) {
     else if (a.enter) { if (term.input.length < 3) term.msg = 'Type a code first (3-8 letters).'; else joinRoom(term.input); }
   } else if (m === 'NAME' && a.enter) { if (term.input) { me.name = term.input; saveProfile(); term.msg = 'Name saved: ' + me.name; term.input = ''; } }
   else if (m === 'MIC') { if (a.opt === 1) { voice.pref = true; if (voice.mic) setMicOn(true); else askMic(); } else if (a.opt === 2) { voice.pref = false; setMicOn(false); } }
-  else if (m === 'OWNER' && a.enter && !me.owner && !me.admin) { const pw = term.input; term.input = ''; term.msg = 'Checking…'; termDraw(); useOwnerKey(pw).then(ok => { term.msg = ok ? (me.owner ? 'Owner password accepted!' : 'Admin password accepted!') : 'Wrong password.'; if (ok) showMsg(me.owner ? 'WELCOME, OWNER' : 'WELCOME, ADMIN', 3, me.owner ? '#f2c14e' : '#4fb6ff'); termDraw(); }); return; }
+  else if (m === 'OWNER' && a.enter && !me.owner && !me.admin) { const pw = term.input; term.input = ''; term.msg = 'Checking…'; termDraw(); useOwnerKey(pw).then(async ok => { if (!ok && /^[a-z0-9]{6}$/.test(pw.trim())) { const r = await redeemOneTimeCode(pw.trim()); term.msg = r === 'room' ? 'One-time codes only work in a room.' : 'Checking one-time code…'; termDraw(); return; } term.msg = ok ? (me.owner ? 'Owner password accepted!' : 'Admin password accepted!') : 'Wrong password.'; if (ok) showMsg(me.owner ? 'WELCOME, OWNER' : 'WELCOME, ADMIN', 3, me.owner ? '#f2c14e' : '#4fb6ff'); termDraw(); }); return; }
   termDraw();
 }
 const _kp = new V3();
@@ -1434,11 +1498,18 @@ function buildShaft(seed) {
     const now = performance.now() / 1000; camera.getWorldPosition(_c);
     const frozen = monstersFrozen || L.phase !== 'play' || !gameStarted;
     // water: the host decides how high it is; noise makes it rise faster
-    if (net.mode !== 'client') { if (!frozen) { L.timeIn += dt; if (L.timeIn > 15) L.water += 0.2 * dt; for (const n of noises) if (n.age < dt * 1.5) L.water += 0.35 * clamp(n.r / 20, 0.2, 1); if (L.water >= DOOR_Y0 - 0.5) loseRound(); } }
+    if (net.mode !== 'client') { if (!frozen) { const before = L.timeIn; L.timeIn += dt;
+        if (before === 0) { const m = 'THE WATER RISES\nIN 10 SECONDS!'; broadcast({ t: 'msg', text: m, secs: 3, color: '#7fd7ff' }); showMsg(m, 3, '#7fd7ff'); }
+        if (before < 10 && L.timeIn >= 10) { const m = 'THE WATER IS RISING!\nCLIMB! (noise makes it faster)'; broadcast({ t: 'msg', text: m, secs: 3, color: '#7fd7ff' }); showMsg(m, 3, '#7fd7ff'); }
+        if (L.timeIn > 10) { L.water += 0.18 * dt; /* 10 s to get going first */
+          for (const n of noises) if (n.age < dt * 1.5) L.noiseBoost = (L.noiseBoost || 0) + 0.12 * clamp(n.r / 20, 0.2, 1);
+          const add = Math.min(L.noiseBoost || 0, 0.3 * dt); L.water += add; L.noiseBoost = (L.noiseBoost || 0) - add; } /* noise speeds it up, but never more than +0.3 m/s */
+        if (L.water >= DOOR_Y0 - 0.5) loseRound(); } }
     else if (L.waterTarget !== undefined) L.water = lerp(L.water, L.waterTarget, 1 - Math.pow(0.05, dt));
     water.position.y = L.water;
     const wp2 = wg.attributes.position; for (let i = 0; i < wp2.count; i++) { const x = wbase[i * 3], z = wbase[i * 3 + 2]; wp2.setY(i, Math.sin(x * 1.3 + now * 1.4) * 0.05 + Math.cos(z * 1.1 - now * 1.1) * 0.05); } wp2.needsUpdate = true;
-    if (me.state === 'alive' && L.phase === 'play' && gameStarted && _c.y < L.water + 0.05) selfCaught('water');
+    L.age = (L.age || 0) + dt; /* every player counts their own time in the level */
+    if (me.state === 'alive' && L.phase === 'play' && gameStarted && L.age > 12 && _c.y < L.water + 0.05) { L.under = (L.under || 0) + dt; if (L.under > 0.6) selfCaught('water'); } else L.under = 0;
     // hands
     for (const h of wallHands) {
       h.cd -= dt; const d = h.base.distanceTo(_c), want = (!frozen && d < 3.3 && h.cd <= 0 && me.state === 'alive') ? 1 : 0.12 + Math.sin(now * 2 + h.ph) * 0.04;
@@ -2149,7 +2220,7 @@ function openModPanel(fresh) {
     items.push([me.uc ? 'UNDERCOVER: ON' : 'UNDERCOVER', toggleUndercover, me.uc]);
     items.push(['PLAYERS', () => { modPage = 'players'; openModPanel(); }, false, true]);
     items.push(['+1000 COINS', () => { addCoins(1000); showMsg('+1000 COINS\n' + prof.coins + ' total', 2, '#ffd93d'); }], ['RAIN COINS', () => { requestRain(); if (modPanel) { scene.remove(modPanel.group); disposeUi(modPanel.group); modPanel = null; } }]);
-    if (owner) items.push(['BRING EVERYONE', () => ownerDo('bring')], ['LAUNCH EVERYONE', () => ownerDo('launch')], ['REVIVE TEAM', () => ownerDo('revive')], ['GET ALL SWITCHES', getAllSwitches], ['NEXT LEVEL', nextLevel]);
+    if (owner) items.push(['BRING EVERYONE', () => ownerDo('bring')], ['LAUNCH EVERYONE', () => ownerDo('launch')], ['REVIVE TEAM', () => ownerDo('revive')], ['GET ALL SWITCHES', getAllSwitches], ['NEXT LEVEL', nextLevel], [otcShown ? 'CODE: ' + otcShown.toUpperCase() : 'ONE-TIME CODE', makeOneTimeCode, !!otcShown]);
     const cols = 2, bw = 0.31;
     items.forEach(([label, fn, on, special], i) => { const c = i % cols, r = Math.floor(i / cols); add(label, cols === 1 ? 0 : (c ? 0.165 : -0.165), 0.08 - r * 0.09, bw, fn, on ? accent : special ? dark : '#1b1b20', on ? '#111' : special ? accent : '#e9e4da'); });
     rows = Math.ceil(items.length / cols);
@@ -2190,7 +2261,7 @@ function sendProfile() { send({ t: 'profile', name: me.name, color: me.color, uc
 // admin given/taken by the owner (for this room). Taking it away also forgets the saved admin password on that device.
 function setAdminLocal(on) {
   if (me.owner) return;
-  if (!on) { me.admin = false; adminPriv = null; me.uc = false; try { localStorage.removeItem('pawed-admin'); } catch (e) {} if (modPanel) { scene.remove(modPanel.group); disposeUi(modPanel.group); modPanel = null; } for (const k of ['light', 'freeze', 'fly', 'speed', 'inv']) me.mods[k] = false; applyEnv(); if (net.mode === 'client') sendProfile(); showMsg('YOUR ADMIN WAS REMOVED', 3, '#ff8a7d'); }
+  if (!on) { me.admin = false; adminPriv = null; me.uc = false; try { localStorage.removeItem('pawed-admin'); localStorage.removeItem('pawed-admin-d'); } catch (e) {} if (modPanel) { scene.remove(modPanel.group); disposeUi(modPanel.group); modPanel = null; } for (const k of ['light', 'freeze', 'fly', 'speed', 'inv']) me.mods[k] = false; applyEnv(); if (net.mode === 'client') sendProfile(); showMsg('YOUR ADMIN WAS REMOVED', 3, '#ff8a7d'); }
   else { me.admin = true; showMsg('YOU ARE NOW AN ADMIN\nPress B for the admin panel', 3, '#4fb6ff'); }
   termDraw();
 }
@@ -2480,6 +2551,8 @@ function onHostData(c, d) {
   else if (d.t === 'profile' && p) { p.name = String(d.name).slice(0, 12); if (/^#[0-9a-f]{6}$/i.test(d.color)) p.color = d.color; p.uc = !!d.uc && (p.gold || p.admin); p.inv = !!d.inv && (p.gold || p.admin); p.cos = cleanCos(d.cos, p); p.nt = d.nt !== false; }
   else if (d.t === 'own' && p?.gold) ownerAction(d.a, String(d.id || ''), d.p);
   else if (d.t === 'nextLevel' && p?.gold) goNextLevel();
+  else if (d.t === 'otc' && p && !p.gold) hostOtc(c.peer, d);
+  else if (d.t === 'otcRes' && p?.gold) hostOtcDone(d);
   else if (d.t === 'pose' && p) Object.assign(p, { h: d.h, hq: d.hq, lh: d.lh, rh: d.rh, fd: d.fd, fl: d.fl, ghost: d.g, cm: Array.isArray(d.cm) && d.cm.length === 5 ? d.cm.map(Number) : 0, cf: d.cf | 0 });
   else if (d.t === 'fuse') activateFuse(d.i | 0);
   else if (d.t === 'noise') noises.push({ p: new V3().fromArray(d.p), r: clamp(+d.r || 5, 1, 25), age: 0 });
@@ -2490,6 +2563,8 @@ function onHostData(c, d) {
 function onClientData(d) {
   if (d.t === 'kicked') return gotKicked(!!d.ban);
   if (d.t === 'setadmin') return setAdminLocal(!!d.on);
+  if (d.t === 'otcAsk') { if (me.owner) ownerOtc(d).then(r => send(r)); return; }
+  if (d.t === 'otcRes') return otcResult(d);
   if (d.t === 'tpto') return tpToPoint(new V3().fromArray(d.p));
   if (d.t === 'launch') { me.vel.y = 11; me.vel.x += (Math.random() - 0.5) * 4; me.vel.z += (Math.random() - 0.5) * 4; me.wasContact = false; return showMsg('WHEEE!', 1.5, '#f2c14e'); }
   if (d.t === 'init') { net.myId = d.id; gameMode = MODE_NAMES[d.mode] ? d.mode : 'normal'; closeVotePanel(); vote.on = false; newRound(d.seed, d.lvl | 0); level.lives = d.lives ?? TEAM_LIVES; if (!net.ready) { net.ready = true; setStatus('Joined room ' + net.code + '.'); enableStart(); } }
