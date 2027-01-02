@@ -611,20 +611,20 @@ window.addEventListener('pointerdown', () => { if (buyArmed) onBuyTrigger(); });
 const MIRROR_LAYER = 5;
 const mirror = { rt: null, cam: null, plane: null, self: null, selfKey: '', active: false };
 function buildMirror(G) {
-  const W = 2.0, H = 2.5, C = new V3(0, 1.4, -0.6);
-  const grp = new THREE.Group(); grp.position.copy(C); G.add(grp);
+  const W = 2.0, H = 2.5, C = new V3(-3.0, 1.4, 8.6);
+  const grp = new THREE.Group(); grp.position.copy(C); grp.rotation.y = Math.PI; G.add(grp);
   const RB = ['#ff5e7e', '#ff9f43', '#ffd93d', '#6bdb6b', '#4fc3ff', '#7c6cff', '#d86cff'];
   const frameM = new THREE.MeshLambertMaterial({ map: canvasTex(512, 64, (g, w, h) => { const s = w / 14; for (let i = 0; i < 14; i++) { g.fillStyle = RB[i % 7]; g.fillRect(i * s, 0, s, h); } }) });
   for (const [x, y, w, h] of [[0, H / 2 + 0.08, W + 0.32, 0.16], [0, -H / 2 - 0.08, W + 0.32, 0.16], [-W / 2 - 0.08, 0, 0.16, H], [W / 2 + 0.08, 0, 0.16, H]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.12), frameM); b.position.set(x, y, 0); grp.add(b); }
   const back = new THREE.Mesh(new THREE.BoxGeometry(W + 0.32, H + 0.32, 0.06), new THREE.MeshLambertMaterial({ color: 0xffffff })); back.position.z = -0.08; grp.add(back);
   for (const sx of [-0.7, 0.7]) { const ft = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.25, 0.7), new THREE.MeshLambertMaterial({ color: 0x7c6cff })); ft.position.set(sx, -H / 2 - 0.2 - 0.02, 0); grp.add(ft); }
-  addBox(new V3(C.x - W / 2 - 0.2, 0, C.z - 0.35), new V3(C.x + W / 2 + 0.2, C.y + H / 2 + 0.2, C.z + 0.1));
+  addBox(new V3(C.x - W / 2 - 0.2, 0, C.z - 0.1), new V3(C.x + W / 2 + 0.2, C.y + H / 2 + 0.2, C.z + 0.35));
   mirror.rt = new THREE.WebGLRenderTarget(768, 960); mirror.rt.texture.colorSpace = THREE.SRGBColorSpace;
   mirror.cam = new THREE.PerspectiveCamera(); mirror.cam.layers.enable(MIRROR_LAYER);
   const mat = new THREE.MeshBasicMaterial({ map: mirror.rt.texture }); mat.map.wrapS = THREE.RepeatWrapping; mat.map.repeat.x = -1; mat.map.offset.x = 1; // mirror-image left/right
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat); glass.position.z = 0.005; grp.add(glass);
   const shine = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.06, depthWrite: false })); shine.position.z = 0.01; grp.add(shine);
-  mirror.plane = { C: C.clone(), n: new V3(0, 0, 1), u: new V3(0, 1, 0), hw: W / 2, hh: H / 2, glass, shine, grp };
+  mirror.plane = { C: C.clone(), n: new V3(0, 0, -1), u: new V3(0, 1, 0), hw: W / 2, hh: H / 2, glass, shine, grp };
 }
 function mirrorSelf() {
   const key = [me.color, me.name, myCos().join(','), prof.nt, me.owner, me.admin, me.uc].join('|');
@@ -687,7 +687,7 @@ function makeCameraMesh(local) {
 }
 function buildPhotoCorner(G) {
   // stand with the camera on it, right of the mirror
-  const S = new THREE.Group(); S.position.set(1.9, 0, -0.75); G.add(S); pcam.standG = S;
+  const S = new THREE.Group(); S.position.set(-5.3, 0, 8.5); S.rotation.y = Math.PI; G.add(S); pcam.standG = S;
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 1.0, 14), new THREE.MeshLambertMaterial({ color: 0x7c6cff })); post.position.y = 0.5; S.add(post);
   const top = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 20), new THREE.MeshLambertMaterial({ color: 0xffd93d })); top.position.y = 1.02; S.add(top);
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.28, 0.05, 20), new THREE.MeshLambertMaterial({ color: 0xff5e7e })); base.position.y = 0.025; S.add(base);
@@ -696,16 +696,16 @@ function buildPhotoCorner(G) {
     c.fillStyle = '#ff5e7e'; c.font = 'bold 54px sans-serif'; c.textAlign = 'center'; c.fillText('PHOTO CAMERA', w / 2, 70);
     c.fillStyle = '#4a3a5e'; c.font = 'bold 30px sans-serif'; c.fillText('GRIP: pick up / put back', w / 2, 122); c.fillText('TRIGGER: take a photo', w / 2, 164); c.fillText('PRESS STICK: selfie', w / 2, 206);
   }) })); sign.position.set(0, 1.42, 0); S.add(sign);
-  addBox(new V3(1.9 - 0.2, 0, -0.75 - 0.2), new V3(1.9 + 0.2, 1.04, -0.75 + 0.2));
-  pcam.standPos = new V3(1.9, 1.1, -0.75);
+  addBox(new V3(-5.3 - 0.2, 0, 8.5 - 0.2), new V3(-5.3 + 0.2, 1.04, 8.5 + 0.2));
+  pcam.standPos = new V3(-5.3, 1.1, 8.5);
   if (!pcam.rt) { pcam.rt = new THREE.WebGLRenderTarget(320, 214); pcam.rt.texture.colorSpace = THREE.SRGBColorSpace; pcam.photoRT = new THREE.WebGLRenderTarget(1200, 800); pcam.photoRT.texture.colorSpace = THREE.SRGBColorSpace; pcam.cam = new THREE.PerspectiveCamera(62, 1.5, 0.03, 80); pcam.cam.layers.enable(MIRROR_LAYER); }
   pcam.mesh = makeCameraMesh(true); pcam.mesh.screenM.map = pcam.rt.texture; pcam.held = null; restCamera();
   // photo wall: your last 9 photos
   const wc = pcam.wallCv = document.createElement('canvas'); wc.width = 1024; wc.height = 900; pcam.wallTex = new THREE.CanvasTexture(wc); pcam.wallTex.colorSpace = THREE.SRGBColorSpace;
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.02), new THREE.MeshBasicMaterial({ map: pcam.wallTex })); wall.position.set(3.75, 1.55, -1.1); G.add(wall);
-  const back = new THREE.Mesh(new THREE.BoxGeometry(2.42, 2.14, 0.06), new THREE.MeshLambertMaterial({ color: 0xffd93d })); back.position.set(3.75, 1.55, -1.14); G.add(back);
-  for (const sx of [-1, 1]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.08), new THREE.MeshLambertMaterial({ color: 0x7c6cff })); leg.position.set(3.75 + sx * 1.0, 0.25, -1.14); G.add(leg); }
-  addBox(new V3(2.5, 0, -1.2), new V3(5.0, 2.7, -1.05));
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.02), new THREE.MeshBasicMaterial({ map: pcam.wallTex })); wall.position.set(-7.3, 1.55, 8.6); wall.rotation.y = Math.PI; G.add(wall);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(2.42, 2.14, 0.06), new THREE.MeshLambertMaterial({ color: 0xffd93d })); back.position.set(-7.3, 1.55, 8.64); G.add(back);
+  for (const sx of [-1, 1]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.08), new THREE.MeshLambertMaterial({ color: 0x7c6cff })); leg.position.set(-7.3 + sx * 1.0, 0.25, 8.64); G.add(leg); }
+  addBox(new V3(-8.55, 0, 8.55), new V3(-6.05, 2.7, 8.7));
   drawPhotoWall();
 }
 function restCamera() { const m = pcam.mesh; if (!m || !pcam.standG) return; scene.remove(m.g); pcam.standG.add(m.g); m.g.position.set(0, 1.1, 0); m.g.rotation.set(0, Math.PI, 0); m.g.scale.setScalar(1.3); }
