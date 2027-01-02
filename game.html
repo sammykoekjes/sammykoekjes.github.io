@@ -678,9 +678,9 @@ function makeCameraMesh(local) {
   }
   const shutter = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 12), new THREE.MeshLambertMaterial({ color: 0xffd93d })); shutter.position.set(0.05, 0.054, 0.008); g.add(shutter);
   const flashM = new THREE.MeshBasicMaterial({ color: 0xdddddd }), flash = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.016, 0.004), flashM); flash.position.set(-0.048, 0.03, -0.031); g.add(flash);
-  const selfieLens = new THREE.Mesh(new THREE.CircleGeometry(0.006, 10), new THREE.MeshBasicMaterial({ color: 0x111111 })); selfieLens.position.set(0, 0.043, 0.0305); g.add(selfieLens);
+  const selfieLens = new THREE.Mesh(new THREE.CircleGeometry(0.006, 10), new THREE.MeshBasicMaterial({ color: 0x111111 })); selfieLens.position.set(0, 0.043, 0.0325); g.add(selfieLens);
   const screenM = new THREE.MeshBasicMaterial({ color: local ? 0xffffff : 0x111418 });
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.112, 0.075), screenM); screen.position.set(0, -0.004, 0.0305); g.add(screen);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.112, 0.075), screenM); screen.position.set(0, -0.004, 0.0325); g.add(screen);
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
   glow.position.set(-0.048, 0.03, -0.045); glow.rotation.y = Math.PI; g.add(glow);
   return { g, screen, screenM, flashM, glow };
@@ -694,12 +694,13 @@ function buildPhotoCorner(G) {
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.3), new THREE.MeshBasicMaterial({ transparent: true, map: canvasTex(512, 248, (c, w, h) => {
     c.fillStyle = '#ffffff'; c.beginPath(); c.roundRect(4, 4, w - 8, h - 8, 30); c.fill(); c.strokeStyle = '#ff5e7e'; c.lineWidth = 8; c.stroke();
     c.fillStyle = '#ff5e7e'; c.font = 'bold 54px sans-serif'; c.textAlign = 'center'; c.fillText('PHOTO CAMERA', w / 2, 70);
-    c.fillStyle = '#4a3a5e'; c.font = 'bold 30px sans-serif'; c.fillText('GRIP: pick up / put back', w / 2, 122); c.fillText('TRIGGER: take a photo', w / 2, 164); c.fillText('PRESS STICK: selfie', w / 2, 206);
+    c.fillStyle = '#4a3a5e'; c.font = 'bold 30px sans-serif'; c.fillText('GRIP: pick up / put back', w / 2, 122); c.fillText('TRIGGER: take a photo', w / 2, 164); c.fillText('PRESS STICK: call camera / selfie', w / 2, 206);
   }) })); sign.position.set(0, 1.42, 0); S.add(sign);
   addBox(new V3(-5.3 - 0.2, 0, 8.5 - 0.2), new V3(-5.3 + 0.2, 1.04, 8.5 + 0.2));
   pcam.standPos = new V3(-5.3, 1.1, 8.5);
   if (!pcam.rt) { pcam.rt = new THREE.WebGLRenderTarget(320, 214); pcam.rt.texture.colorSpace = THREE.SRGBColorSpace; pcam.photoRT = new THREE.WebGLRenderTarget(1200, 800); pcam.photoRT.texture.colorSpace = THREE.SRGBColorSpace; pcam.cam = new THREE.PerspectiveCamera(62, 1.5, 0.03, 80); pcam.cam.layers.enable(MIRROR_LAYER); }
-  pcam.mesh = makeCameraMesh(true); pcam.mesh.screenM.map = pcam.rt.texture; pcam.held = null; restCamera();
+  pcam.idleTex ||= canvasTex(256, 172, (c, w, h) => { c.fillStyle = '#2a2233'; c.fillRect(0, 0, w, h); c.fillStyle = '#ff8fc7'; c.font = 'bold 40px sans-serif'; c.textAlign = 'center'; c.fillText('GRAB ME', w / 2, 80); c.font = '54px sans-serif'; c.fillText('🐾', w / 2, 146); });
+  pcam.mesh = makeCameraMesh(true); pcam.mesh.screenM.map = pcam.idleTex; pcam.held = null; restCamera();
   // photo wall: your last 9 photos
   const wc = pcam.wallCv = document.createElement('canvas'); wc.width = 1024; wc.height = 900; pcam.wallTex = new THREE.CanvasTexture(wc); pcam.wallTex.colorSpace = THREE.SRGBColorSpace;
   const wall = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.02), new THREE.MeshBasicMaterial({ map: pcam.wallTex })); wall.position.set(-7.3, 1.55, 8.6); wall.rotation.y = Math.PI; G.add(wall);
@@ -708,7 +709,16 @@ function buildPhotoCorner(G) {
   addBox(new V3(-8.55, 0, 8.55), new V3(-6.05, 2.7, 8.7));
   drawPhotoWall();
 }
-function restCamera() { const m = pcam.mesh; if (!m || !pcam.standG) return; scene.remove(m.g); pcam.standG.add(m.g); m.g.position.set(0, 1.1, 0); m.g.rotation.set(0, Math.PI, 0); m.g.scale.setScalar(1.3); }
+// press the joystick (not holding it): the camera pops up in front of you, ready to grab
+function summonCamera() {
+  const m = pcam.mesh; if (!m) return; camera.getWorldPosition(_c); camera.getWorldQuaternion(_mq);
+  const yaw = new THREE.Euler().setFromQuaternion(_mq, 'YXZ').y, fwd = new V3(-Math.sin(yaw), 0, -Math.cos(yaw));
+  pcam.floatPos = _c.clone().addScaledVector(fwd, 0.45); pcam.floatPos.y -= 0.18; pcam.floatYaw = yaw;
+  m.g.parent?.remove(m.g); scene.add(m.g); m.g.position.copy(pcam.floatPos); m.g.rotation.set(0, yaw, 0); m.g.scale.setScalar(1.3);
+  pcam.flashT = 0.6; if (AC) { const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain(); o.frequency.setValueAtTime(500, t); o.frequency.exponentialRampToValueAtTime(1400, t + 0.12); env(g, t, 0.005, 0.25, 0.15); o.connect(g).connect(sfxOut); o.start(t); o.stop(t + 0.2); }
+  showMsg('CAMERA HERE!\nGRIP to grab it', 1.6, '#ff8fc7');
+}
+function restCamera() { pcam.floatPos = null; const m = pcam.mesh; if (!m || !pcam.standG) return; if (pcam.idleTex) { m.screenM.map = pcam.idleTex; m.screenM.needsUpdate = true; } scene.remove(m.g); pcam.standG.add(m.g); m.g.position.set(0, 1.1, 0); m.g.rotation.set(0, Math.PI, 0); m.g.scale.setScalar(1.3); }
 function drawPhotoWall() {
   const c = pcam.wallCv.getContext('2d'), W = 1024, H = 900; c.fillStyle = '#fff6e8'; c.fillRect(0, 0, W, H);
   c.fillStyle = '#ff5e7e'; c.font = 'bold 62px sans-serif'; c.textAlign = 'center'; c.fillText('📸 MY PHOTOS', W / 2, 72);
@@ -735,8 +745,8 @@ function camInput() {
   if (inVR) for (const [side, paw, hk] of [['left', lPaw, 'l'], ['right', rPaw, 'r']]) {
     const gp = hands[side]?.gp; if (!gp) continue; const b = pcam.btn[hk] ||= {};
     const gr = !!gp.buttons[1]?.pressed, st = !!gp.buttons[3]?.pressed;
-    if (gr && !b.gr) { if (pcam.held === hk) dropCamera(); else if (!pcam.held && paw.position.distanceTo(pcam.standPos) < 0.45) grabCamera(hk); }
-    if (st && !b.st && pcam.held === hk) flipCamera();
+    if (gr && !b.gr) { if (pcam.held === hk) dropCamera(); else if (!pcam.held && paw.position.distanceTo(pcam.floatPos || pcam.standPos) < 0.45) grabCamera(hk); }
+    if (st && !b.st) { if (pcam.held === hk) flipCamera(); else if (!pcam.held) summonCamera(); }
     b.gr = gr; b.st = st;
   } else {
     const b = pcam.btn.k ||= {};
@@ -746,7 +756,7 @@ function camInput() {
     b.c = !!keys.KeyC; b.p = !!keys.KeyP; b.g = !!keys.KeyG;
   }
 }
-function grabCamera(hk) { pcam.held = hk; const m = pcam.mesh; m.g.parent?.remove(m.g); scene.add(m.g); m.g.scale.setScalar(1); pcam.selfie = false; const h = hands[hk === 'l' ? 'left' : 'right']; if (h) pulse(h, 0.6, 60); showMsg('CAMERA!\nTRIGGER: photo\nPRESS STICK: selfie\nGRIP: put it back', 4, '#ff8fc7'); }
+function grabCamera(hk) { pcam.held = hk; pcam.floatPos = null; pcam.mesh.screenM.map = pcam.rt.texture; pcam.mesh.screenM.needsUpdate = true; const m = pcam.mesh; m.g.parent?.remove(m.g); scene.add(m.g); m.g.scale.setScalar(1); pcam.selfie = false; const h = hands[hk === 'l' ? 'left' : 'right']; if (h) pulse(h, 0.6, 60); showMsg('CAMERA!\nTRIGGER: photo\nPRESS STICK: selfie\nGRIP: put it back', 4, '#ff8fc7'); }
 function dropCamera() { pcam.held = null; restCamera(); }
 function flipCamera() { pcam.selfie = !pcam.selfie; showMsg(pcam.selfie ? 'SELFIE MODE' : 'NORMAL MODE', 1.2, '#ff8fc7'); }
 function placeCameraCam(m) {
@@ -768,7 +778,7 @@ function updateCamera(dt) {
   camInput();
   const m = pcam.mesh; if (!m) return;
   pcam.flashT = Math.max(0, pcam.flashT - dt * 3); m.glow.material.opacity = pcam.flashT; m.flashM.color.setScalar(0.85 + pcam.flashT * 0.15);
-  if (!pcam.held) return;
+  if (!pcam.held) { if (pcam.floatPos) { m.g.position.copy(pcam.floatPos); m.g.position.y += Math.sin(performance.now() / 400) * 0.015; } return; }
   const paw = heldPaw(); paw.getWorldQuaternion(_pq); paw.getWorldPosition(_pp);
   m.g.quaternion.copy(_pq); m.g.position.copy(_pp).add(_poff.clone().applyQuaternion(_pq));
   if ((pcam.frame++ & 1) === 0) { pcam.cam.aspect = 1.5; pcam.cam.updateProjectionMatrix(); placeCameraCam(m); renderCam(pcam.rt); }
