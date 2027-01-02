@@ -973,7 +973,7 @@ function buildKitty(seed) {
     else if (did) d.done = true;
   };
   const judge = () => {
-    const d = ks.det; if (!d || d.judged) return; d.judged = true; kittyHiss(); // hiss = this command is over (you can turn back around) if (me.state !== 'alive' || ks.webbed[net.myId]) return;
+    const d = ks.det; if (!d || d.judged) return; d.judged = true; kittyHiss(); if (me.state !== 'alive' || ks.webbed[net.myId]) return; // hiss = this command is over
     const fail = d.says ? !d.done : d.done; if (!fail) return;
     showMsg(d.says ? 'TOO SLOW!' : 'KITTY DIDN\'T SAY!', 1.5, '#ff7ac8');
     if (net.mode === 'client') send({ t: 'kfail' }); else host.queue.includes(net.myId) || host.queue.push(net.myId);
@@ -999,7 +999,7 @@ function buildKitty(seed) {
         else { let c; do { c = Math.floor(Math.random() * KS_CMDS.length); } while (c === host.last); host.last = c; const says = KS_CMDS[c][1] === 'still' || Math.random() < 0.68, dur = Math.max(2.6, 4.2 - ks.n * 0.06); hostSay({ t: 'ks', st: 'cmd', c, s: says, n: ks.n + 1, d: dur }); host.t = dur; }
       }
       else if (ks.st === 'tired' && host.t <= 0) { hostSay({ t: 'ks', st: 'gone' }); L.gateOpen = true; L.gate.col.disabled = true; L.setExitGreen(); playSiren(); lastWrist = ''; broadcast({ t: 'msg', text: L.openMsg, secs: 4, color: '#7dff8a' }); showMsg(L.openMsg, 4, '#7dff8a'); broadcast({ t: 'gate' }); }
-      if (!ks.grab && host.queue.length && ks.st !== 'tired' && ks.st !== 'gone') { const id = host.queue.shift(); if (players[id] || id === net.myId) hostSay({ t: 'web', id }); }
+      if (!ks.grab && host.queue.length && ks.st !== 'tired' && ks.st !== 'gone') { const id = host.queue.shift(); if ((players[id] || id === net.myId) && !ks.webbed[id]) hostSay({ t: 'web', id }); }
     }
     if (L.gateOpen) door.rotation.y = Math.max(door.rotation.y - dt * 1.5, -1.6);
     if (ks.st === 'cmd') detect();
