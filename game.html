@@ -363,7 +363,7 @@ function termKey(a) {
     if (a.opt === 1) joinPublic(1); else if (a.opt === 2) hostRoom(makeCode()); else if (a.opt === 3) startSolo();
     else if (a.enter) { if (term.input.length < 3) term.msg = 'Type a code first (3-8 letters).'; else joinRoom(term.input); }
   } else if (m === 'NAME' && a.enter) { if (term.input) { me.name = term.input; saveProfile(); term.msg = 'Name saved: ' + me.name; term.input = ''; } }
-  else if (m === 'MIC') { if (a.opt === 1) { voice.pref = true; if (voice.asked) setMicOn(true); else askMic(); } else if (a.opt === 2) { voice.pref = false; setMicOn(false); } }
+  else if (m === 'MIC') { if (a.opt === 1) { voice.pref = true; if (voice.mic) setMicOn(true); else askMic(); } else if (a.opt === 2) { voice.pref = false; setMicOn(false); } }
   else if (m === 'OWNER' && a.enter && !me.owner && !me.admin) { const pw = term.input; term.input = ''; term.msg = 'Checking…'; termDraw(); useOwnerKey(pw).then(ok => { term.msg = ok ? (me.owner ? 'Owner password accepted!' : 'Admin password accepted!') : 'Wrong password.'; if (ok) showMsg(me.owner ? 'WELCOME, OWNER' : 'WELCOME, ADMIN', 3, me.owner ? '#f2c14e' : '#4fb6ff'); termDraw(); }); return; }
   termDraw();
 }
@@ -2372,12 +2372,14 @@ const myPeerId = () => net.mode === 'host' ? hostPeerId() : net.myId;
 const playerIdOf = pid => pid === hostPeerId() ? 'H' : pid;
 const peerIdOf = id => id === 'H' ? hostPeerId() : id;
 async function askMic() {
-  if (voice.asked) return; voice.asked = true; initAudio();
+  if (voice.asked && voice.state !== 'none') return; voice.asked = true; initAudio();
   if (navigator.mediaDevices?.getUserMedia) try {
     voice.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
-    voice.stream = voice.mic; voice.state = 'mic'; setMicOn(voice.pref !== false); termDraw();
+    const old = voice.stream; voice.stream = voice.mic; voice.state = 'mic'; setMicOn(voice.pref !== false); termDraw();
+    if (old && old !== voice.mic) for (const c of Object.values(voice.calls)) { const s = c?.peerConnection?.getSenders?.().find(x => x.track?.kind === 'audio'); if (s) s.replaceTrack(voice.mic.getAudioTracks()[0]); }
     showMsg('MIC ON\nX: mute yourself\nY: voice menu', 4, '#7dff8a'); return;
   } catch (e) { console.warn('mic', e); }
+  if (voice.state === 'none' && voice.stream) { showMsg('NO MICROPHONE\nTurn on the mic for PAWED\nin your headset settings.', 5, '#e8c36b'); return; }
   voice.stream = AC.createMediaStreamDestination().stream; voice.state = 'none'; lastWrist = ''; termDraw(); // silent stream: you can still hear the others
   showMsg('NO MICROPHONE\nYou can still hear others.\nAllow the mic to talk.', 5, '#e8c36b');
 }
@@ -2849,6 +2851,7 @@ function tick() {
   renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(tick);
+setTimeout(() => { if (!voice.asked && voice.pref !== false) askMic(); }, 800); // ask for the mic as soon as the game opens
 
 // ======================= MENU =======================
 function readMenu() { me.name = ($('name').value.trim() || me.name || 'Cat').slice(0, 12); me.color = $('fur').value || me.color; }
