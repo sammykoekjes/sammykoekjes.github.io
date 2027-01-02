@@ -960,7 +960,7 @@ function buildKitty(seed) {
   const host = { t: 6, queue: [], last: -1 };
   let time = 0;
   const startCmd = (c, says, n, dur) => {
-    ks.st = 'cmd'; ks.c = c; ks.says = says; ks.n = n; ks.until = time + dur; lastWrist = '';
+    ks.st = 'cmd'; ks.c = c; ks.says = says; ks.n = n; ks.until = time + dur; ks.start = time; lastWrist = '';
     const name = KS_CMDS[c][0]; drawSign(says ? 'KITTY SAYS: ' + name + '!' : name + '!', n + ' / ' + KS_TOTAL, says ? '#ff7ac8' : '#ffd93d'); ksSpeak((says ? 'Kitty says, ' : '') + name.toLowerCase());
     camera.getWorldPosition(_c); ks.det = { kind: KS_CMDS[c][1], says, done: false, judged: false, headY: _c.y, last: [_c.clone(), lPaw?.position.clone(), rPaw?.position.clone()], moved: 0, meow0: ksMeowAt };
   };
@@ -969,7 +969,8 @@ function buildKitty(seed) {
     const d = ks.det; if (!d || d.judged || me.state !== 'alive' || !lPaw) return; camera.getWorldPosition(_c); const lp = lPaw.position, rp = rPaw.position;
     const did = { raise: lp.y > _c.y + 0.03 && rp.y > _c.y + 0.03, floor: Math.min(lp.y, rp.y) < 0.3, jump: _c.y > d.headY + 0.22 || me.vel.y > 2.2, head: Math.min(lp.distanceTo(_c), rp.distanceTo(_c)) < 0.24, clap: lp.distanceTo(rp) < 0.14, meow: ksMeowAt > d.meow0,
       turn: (() => { const f = new V3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion())).setY(0).normalize(), k = new V3(K.root.position.x - _c.x, 0, K.root.position.z - _c.z).normalize(); return f.dot(k) < -0.3; })() }[d.kind];
-    if (d.kind === 'still') { d.moved += _c.distanceTo(d.last[0]) + lp.distanceTo(d.last[1]) * 0.5 + rp.distanceTo(d.last[2]) * 0.5; d.last[0].copy(_c); d.last[1].copy(lp); d.last[2].copy(rp); d.done = d.moved < 0.5; }
+    if (d.kind === 'still' && time - ks.start < 1.2) { d.last[0].copy(_c); d.last[1].copy(lp); d.last[2].copy(rp); d.done = true; } /* a moment to stop moving */
+    else if (d.kind === 'still') { d.moved += _c.distanceTo(d.last[0]) + lp.distanceTo(d.last[1]) * 0.5 + rp.distanceTo(d.last[2]) * 0.5; d.last[0].copy(_c); d.last[1].copy(lp); d.last[2].copy(rp); d.done = d.moved < 0.5; }
     else if (did) d.done = true;
   };
   const judge = () => {
@@ -992,11 +993,11 @@ function buildKitty(seed) {
     // --- host runs the game ---
     if (net.mode !== 'client' && L.phase === 'play') {
       host.t -= dt;
-      if (ks.st === 'intro' && host.t <= 0 && ks.n === 0) { const c = Math.floor(Math.random() * KS_CMDS.length); hostSay({ t: 'ks', st: 'cmd', c, s: true, n: 1, d: 4.2 }); host.t = 4.2; host.last = c; }
+      if (ks.st === 'intro' && host.t <= 0 && ks.n === 0) { const c = Math.floor(Math.random() * KS_CMDS.length); hostSay({ t: 'ks', st: 'cmd', c, s: true, n: 1, d: 6.2 }); host.t = 6.2; host.last = c; }
       else if (ks.st === 'cmd' && host.t <= 0) { hostSay({ t: 'ks', st: 'judge' }); ks.st = 'judge'; host.t = 1.4; }
       else if (ks.st === 'judge' && host.t <= 0) {
         if (ks.n >= KS_TOTAL) { hostSay({ t: 'ks', st: 'tired' }); host.t = 7; }
-        else { let c; do { c = Math.floor(Math.random() * KS_CMDS.length); } while (c === host.last); host.last = c; const says = KS_CMDS[c][1] === 'still' || Math.random() < 0.68, dur = Math.max(2.6, 4.2 - ks.n * 0.06); hostSay({ t: 'ks', st: 'cmd', c, s: says, n: ks.n + 1, d: dur }); host.t = dur; }
+        else { let c; do { c = Math.floor(Math.random() * KS_CMDS.length); } while (c === host.last); host.last = c; const says = KS_CMDS[c][1] === 'still' || Math.random() < 0.68, dur = Math.max(2.6, 4.2 - ks.n * 0.06) + 2; /* +2 s to react */ hostSay({ t: 'ks', st: 'cmd', c, s: says, n: ks.n + 1, d: dur }); host.t = dur; }
       }
       else if (ks.st === 'tired' && host.t <= 0) { hostSay({ t: 'ks', st: 'gone' }); L.gateOpen = true; L.gate.col.disabled = true; L.setExitGreen(); playSiren(); lastWrist = ''; broadcast({ t: 'msg', text: L.openMsg, secs: 4, color: '#7dff8a' }); showMsg(L.openMsg, 4, '#7dff8a'); broadcast({ t: 'gate' }); }
       if (!ks.grab && host.queue.length && ks.st !== 'tired' && ks.st !== 'gone') { const id = host.queue.shift(); if ((players[id] || id === net.myId) && !ks.webbed[id]) hostSay({ t: 'web', id }); }
@@ -1147,7 +1148,8 @@ function buildMeadow(seed) {
   const L = { seed, kind: 'meadow', title: 'THE HILLS', group: G, fuses: [], lamps: [], gate: null, lives: TEAM_LIVES, phase: 'play', gateOpen: false, objName: 'SWITCHES', goalText: 'FIND THE 4 SWITCHES', openText: 'CLIMB THE TOWER', openMsg: 'CLIMB THE\nWATER TOWER' };
   const o1 = rnd() * 10, o2 = rnd() * 10;
   const DX = -120, DZ = -300, DR = 22, DH = 11, base = (x, z) => 16 * Math.sin(x * 0.006 + o2) * Math.cos(z * 0.005 + o1) + 7 * Math.sin(x * 0.017 + o1) * Math.cos(z * 0.014 + o2) + 3 * Math.sin((x + z) * 0.03 + o2) + 2.4 * Math.sin(x * 0.055 + o1) * Math.cos(z * 0.047 + o2) + 1.1 * Math.sin(x * 0.11 + z * 0.08 + o2) + 0.5 * Math.sin(z * 0.17 - x * 0.05);
-  const domeBase = base(DX, DZ), hAt = terrainFn = (x, z) => { const b = base(x, z), q = 1 - ((x - DX) ** 2 + (z - DZ) ** 2) / (DR * DR); return q > 0 ? Math.max(b, domeBase + DH * Math.sqrt(q)) : b; };
+  const domeBump = (x, z) => { const q = 1 - ((x - DX) ** 2 + (z - DZ) ** 2) / (DR * DR); if (q <= 0) return 0; const t = Math.min(1, q / 0.25); return DH * Math.sqrt(q) * t * t * (3 - 2 * t); }; /* dome that grows smoothly out of the ground */
+  const hAt = terrainFn = (x, z) => base(x, z) + domeBump(x, z);
   // sky with soft clouds
   const skyTex = canvasTex(1024, 512, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h / 2); gr.addColorStop(0, '#0a3ee0'); gr.addColorStop(0.55, '#2f7bff'); gr.addColorStop(0.9, '#7fb6ff'); gr.addColorStop(1, '#a9d2ff'); g.fillStyle = gr; g.fillRect(0, 0, w, h / 2); g.fillStyle = '#a9d2ff'; g.fillRect(0, h / 2, w, h / 2);
@@ -1158,7 +1160,7 @@ function buildMeadow(seed) {
   // rolling grass hills
   const tg = new THREE.PlaneGeometry(2400, 2400, 320, 320); tg.rotateX(-Math.PI / 2);
   const tp = tg.attributes.position, cols = [];
-  for (let i = 0; i < tp.count; i++) { const x = tp.getX(i), z = tp.getZ(i), y = hAt(x, z); tp.setY(i, y); const k = clamp(0.85 + y * 0.012, 0.6, 1.15); cols.push(0.8 * k, 1.0 * k, 0.6 * k); }
+  for (let i = 0; i < tp.count; i++) { const x = tp.getX(i), z = tp.getZ(i), y = base(x, z); tp.setY(i, y); /* the dome has its own smooth mesh; the grid would smear it into a fake, non-solid bump */ const k = clamp(0.85 + y * 0.012, 0.6, 1.15); cols.push(0.8 * k, 1.0 * k, 0.6 * k); }
   tg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); tg.computeVertexNormals();
   const grassTex = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#4fd41c'; g.fillRect(0, 0, w, h); for (let i = 0; i < 5000; i++) { const l = Math.random(); g.strokeStyle = `rgba(${50 + l * 80},${170 + l * 70},${15 + l * 30},0.7)`; const x = Math.random() * w, y = Math.random() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 3, y - 3 - Math.random() * 5); g.stroke(); } for (let i = 0; i < 200; i++) { g.fillStyle = 'rgba(255,255,235,0.9)'; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } }, [720, 720]);
   G.add(new THREE.Mesh(tg, new THREE.MeshLambertMaterial({ map: grassTex, vertexColors: true })));
@@ -1213,7 +1215,10 @@ function buildMeadow(seed) {
     const gh = hAt(sx, TZ); if (sy - gh > 0.3) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, sy - gh, 6), wood); post.position.set(sx, (sy + gh) / 2, TZ); G.add(post); } }
   // ---------- weirdcore: things that shouldn't be here ----------
   const grassM = new THREE.MeshLambertMaterial({ map: grassTex, color: 0xd8ffc8 });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), grassM); dome.scale.set(DR, DH, DR); dome.position.set(DX, domeBase - 0.02, DZ); G.add(dome);
+  { const dg = new THREE.CircleGeometry(DR, 96); dg.rotateX(-Math.PI / 2); const rp = dg.attributes.position; // fine mesh following the exact solid shape
+    const rg = new THREE.RingGeometry(0.001, DR, 96, 40); rg.rotateX(-Math.PI / 2); const gp = rg.attributes.position;
+    for (let i = 0; i < gp.count; i++) { const x = gp.getX(i) + DX, z = gp.getZ(i) + DZ; gp.setXYZ(i, x, hAt(x, z) + 0.06, z); }
+    rg.computeVertexNormals(); dg.dispose(); const dome = new THREE.Mesh(rg, grassM); G.add(dome); }
   const post = new THREE.MeshLambertMaterial({ color: 0xece8de }), dark = new THREE.MeshLambertMaterial({ color: 0x2c3a2e });
   const signs = [[-336, 336, 'YOU HAVE BEEN\nHERE BEFORE'], [-288, 210, 'THE NEIGHBOR\nIS FRIENDLY'], [-78, 150, "DON'T LOOK\nAWAY FROM\nTHE SHADOW"], [12, 42, 'ARE YOU\nSTILL THERE?'], [36, -138, "IT'S OKAY\nTO STAY"], [228, -270, 'WAKE UP'], [-180, -288, 'THIS IS\nNOT A DREAM'], [300, 300, 'NOBODY\nLIVES HERE']];
   for (const [x, z, text] of signs) { const y = hAt(x, z), p = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.9, 6), post); p.position.set(x, y + 0.95, z); G.add(p); addBox(new V3(x - 0.07, y - 1, z - 0.07), new V3(x + 0.07, y + 1.9, z + 0.07), { crate: true });
@@ -1262,7 +1267,7 @@ function buildMeadow(seed) {
   for (let i = 0; i < 90; i++) { const x = -440 + i * 2.1, z = -414 + Math.sin(i * 0.3) * 1.5, y = hAt(x, z), p = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.1, 0.1), post); p.position.set(x, y + 0.45, z); G.add(p); if (i < 89) { const x2 = x + 2.1, z2 = -414 + Math.sin((i + 1) * 0.3) * 1.5, y2 = hAt(x2, z2), rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, Math.hypot(2.1, z2 - z, y2 - y)), post); rail.position.set((x + x2) / 2, (y + y2) / 2 + 0.8, (z + z2) / 2); rail.lookAt(x2, y2 + 0.8, z2); G.add(rail); } }
   // the Neighbor: a smiling white figure that only ever watches
   const watcher = buildWatcher(); watcher.g.scale.setScalar(1.35); G.add(watcher.g);
-  const tops = []; for (let i = 0; i < 3000; i++) { const x = (rnd() - 0.5) * 880, z = (rnd() - 0.5) * 880; tops.push([x, z, hAt(x, z)]); } tops.sort((a, b) => b[2] - a[2]); tops.length = 300; tops.push([DX, DZ, domeBase + DH]);
+  const tops = []; for (let i = 0; i < 3000; i++) { const x = (rnd() - 0.5) * 880, z = (rnd() - 0.5) * 880; tops.push([x, z, hAt(x, z)]); } tops.sort((a, b) => b[2] - a[2]); tops.length = 300; tops.push([DX, DZ, hAt(DX, DZ)]);
   let wT = 0, lookT = 0, angry = false;
   const placeWatcher = c => { const ok = tops.filter(([x, z]) => { const d = Math.hypot(x - c.x, z - c.z); return d > 30 && d < 80; }), list = ok.length ? ok : tops, pick = list[Math.floor(Math.random() * list.length)]; watcher.g.position.set(pick[0], hAt(pick[0], pick[1]), pick[1]); wT = 16 + Math.random() * 14; };
   placeWatcher(new V3(-360, 0, 360)); L.watcher = watcher;
