@@ -3034,7 +3034,7 @@ function tick() {
   // objective arrow above the left paw: nearest unlit fuse, or the exit once it's open
   if (arrow) { const tgt = level.gateOpen ? level.exitPos : level.fuses.filter(f => !f.on).sort((a, b) => a.act.distanceTo(lPaw.position) - b.act.distanceTo(lPaw.position))[0]?.act; arrow.visible = !!tgt && gameStarted; if (tgt) { arrow.position.copy(lPaw.position).y += 0.12; arrow.lookAt(tgt.x, arrow.position.y, tgt.z); } }
   // gate + escape
-  if (level.gateOpen && level.gate && level.gate.mesh.position.y < H * 1.5) level.gate.mesh.position.y += dt * 1.2;
+  if (level.gateOpen && level.gate?.mesh && level.gate.mesh.position.y < H * 1.5) level.gate.mesh.position.y += dt * 1.2;
   if (level.gateOpen && me.state === 'alive' && level.phase === 'play') { camera.getWorldPosition(_c); if (level.escaped(_c)) { if (level.startCutscene) level.startCutscene(); else if (net.mode === 'client') send({ t: 'escaped' }); else winRound(); } }
   level.update?.(dt);
   // lamps flicker
