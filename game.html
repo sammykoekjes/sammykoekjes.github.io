@@ -973,7 +973,7 @@ function buildKitty(seed) {
     else if (did) d.done = true;
   };
   const judge = () => {
-    const d = ks.det; if (!d || d.judged) return; d.judged = true; if (me.state !== 'alive' || ks.webbed[net.myId]) return;
+    const d = ks.det; if (!d || d.judged) return; d.judged = true; kittyHiss(); // hiss = this command is over (you can turn back around) if (me.state !== 'alive' || ks.webbed[net.myId]) return;
     const fail = d.says ? !d.done : d.done; if (!fail) return;
     showMsg(d.says ? 'TOO SLOW!' : 'KITTY DIDN\'T SAY!', 1.5, '#ff7ac8');
     if (net.mode === 'client') send({ t: 'kfail' }); else host.queue.includes(net.myId) || host.queue.push(net.myId);
@@ -2247,6 +2247,16 @@ let modCd = 0;
 function updateModPanel(dt) {
   if (!modPanel) return; modCd -= dt; if (modCd > 0) return;
   for (const paw of [lPaw, rPaw]) for (const b of modPanel.buttons) { _lp.copy(paw.position); b.m.worldToLocal(_lp); if (Math.abs(_lp.x) < b.w / 2 && Math.abs(_lp.y) < b.h / 2 && _lp.z < 0.07 && _lp.z > -0.06) { modCd = 0.5; playTap(paw.position, 0.3); b.fn(); return; } }
+}
+// kitty's hiss: a loud cat hiss (filtered noise) that tells everyone the command is over
+function kittyHiss() {
+  for (const k of ['left', 'right']) if (hands[k]) pulse(hands[k], 0.5, 120);
+  if (!AC) return; const t = AC.currentTime, n = noiseSrc(), hp = AC.createBiquadFilter(), bp = AC.createBiquadFilter(), g = AC.createGain();
+  hp.type = 'highpass'; hp.frequency.value = 2200; bp.type = 'peaking'; bp.frequency.setValueAtTime(4200, t); bp.frequency.linearRampToValueAtTime(6200, t + 0.7); bp.gain.value = 9; bp.Q.value = 1.2;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.9, t + 0.04); g.gain.setValueAtTime(0.9, t + 0.35); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85);
+  n.connect(hp).connect(bp).connect(g).connect(sfxOut); n.start(t); n.stop(t + 0.9);
+  const o = AC.createOscillator(), og = AC.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(140, t); o.frequency.linearRampToValueAtTime(95, t + 0.6); // little growl under it
+  og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.12, t + 0.05); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.6); o.connect(og).connect(sfxOut); o.start(t); o.stop(t + 0.65);
 }
 function toggleFlash() { me.flash = !me.flash; flashlight.visible = me.flash; me.lens.material.color.set(me.flash ? 0xfff6d8 : 0x333333); if (AC) { const t = AC.currentTime, n = noiseSrc(), g = AC.createGain(); env(g, t, 0.001, 0.3, 0.02); n.connect(g).connect(sfxOut); n.start(t); n.stop(t + 0.03); } }
 function meow() { ksMeowAt = performance.now(); camera.getWorldPosition(_c); playMeow(null); emitNoise(_c, 22); if (net.mode === 'client') send({ t: 'meow', p: _c.toArray() }); else broadcast({ t: 'meow', p: _c.toArray(), from: net.myId }); }
